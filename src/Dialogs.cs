@@ -235,7 +235,7 @@ namespace PicketFence
     {
         public bool ApplyRule;
 
-        public FenceDialog(Fence f) : base("Fence options")
+        public FenceDialog(Fence f, MethodInvoker saving) : base("Fence options")
         {
             string colour = f.Color;
             TextBox title = new TextBox(); title.Text = f.Title; title.Width = 260; Row("Title", title);
@@ -253,6 +253,7 @@ namespace PicketFence
             }
             Button ok = Btn("Save", delegate
             {
+                saving();
                 f.Title = title.Text.Trim().Length == 0 ? f.Title : title.Text.Trim(); f.Color = colour; f.Opacity = op.Value; f.Pickets = pick.Checked; f.KeepVisible = keep.Checked; f.Rule = rule.Text.Trim();
                 ApplyRule = now != null && now.Checked;
                 DialogResult = DialogResult.OK;
@@ -279,6 +280,14 @@ namespace PicketFence
             Bind(Tick("Open rolled-up fences on hover", m.Config.HoverExpand), delegate(bool v) { m.Config.HoverExpand = v; });
             Bind(Tick("Snap to edges and other fences (hold Alt to skip)", m.Config.Snap), delegate(bool v) { m.Config.Snap = v; });
             Bind(Tick("Lock layout", m.Config.Locked), delegate(bool v) { m.Config.Locked = v; });
+
+            Bind(Tick("Check GitHub for new versions once a day", m.Config.CheckUpdates), delegate(bool v) { m.Config.CheckUpdates = v; });
+            Label news = new Label(); news.AutoSize = true; news.Margin = new Padding(8, 8, 0, 0);
+            Buttons(Btn("Check now", delegate
+            {
+                news.Text = "Checking…";
+                m.CheckUpdates(delegate(string s) { if (!news.IsDisposed) news.Text = s; });
+            }), Btn("Open downloads", delegate { Manager.OpenDownloads(); }), news);
 
             Heading("Look");
             Bind(Tick("Frosted glass (blur the wallpaper behind fences)", m.Config.Frosted), delegate(bool v) { m.Config.Frosted = v; });
@@ -323,11 +332,8 @@ namespace PicketFence
         {
             try
             {
-                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey))
-                {
-                    string old = k == null ? null : k.GetValue("PicketFence") as string;
-                    if (old != null && !File.Exists(old.Trim('"'))) enable = true;
-                }
+                string old = AutostartPath;
+                if (old != null && !File.Exists(old)) enable = true;
                 if (enable) Autostart = true;
             }
             catch (Exception ex) { Log.Write("Could not set PicketFence to start with Windows", ex); }
@@ -335,15 +341,25 @@ namespace PicketFence
 
         static bool Autostart
         {
+            get { return Shell.SamePath(AutostartPath, Application.ExecutablePath); }
+            set { AutostartPath = value ? Application.ExecutablePath : null; }
+        }
+
+        /// <summary>The exe Windows starts at sign-in, or null.</summary>
+        public static string AutostartPath
+        {
             get
             {
                 using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey))
-                    return k != null && string.Equals(k.GetValue("PicketFence") as string, "\"" + Application.ExecutablePath + "\"", StringComparison.OrdinalIgnoreCase);
+                {
+                    string v = k == null ? null : k.GetValue("PicketFence") as string;
+                    return v == null ? null : v.Trim('"');
+                }
             }
             set
             {
                 using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
-                    if (value) k.SetValue("PicketFence", "\"" + Application.ExecutablePath + "\""); else k.DeleteValue("PicketFence", false);
+                    if (value != null) k.SetValue("PicketFence", "\"" + value + "\""); else k.DeleteValue("PicketFence", false);
             }
         }
     }

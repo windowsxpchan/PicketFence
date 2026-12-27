@@ -18,7 +18,7 @@ namespace PicketFence
 
         static int Main()
         {
-            RuleTests(); GeometryTests(); AssignTests(); StoreTests();
+            RuleTests(); HistoryTests(); FinderTests(); UpdateTests(); GeometryTests(); AssignTests(); StoreTests();
             Console.WriteLine(passed + " passed, " + failed + " failed (CLR " + Environment.Version + ")");
             return failed;
         }
@@ -39,6 +39,51 @@ namespace PicketFence
             DateTime t = DateTime.UtcNow;
             Rules.Wildcard("*a*a*a*a*a*a*a*a*a*b", new string('a', 5000));
             Is(true, (DateTime.UtcNow - t).TotalSeconds < 1, "pathological pattern stays fast");
+        }
+
+        static void HistoryTests()
+        {
+            Config c = new Config(); c.Normalise();
+            Fence f = new Fence(); f.Title = "one"; c.Fences.Add(f); c.Assign("a", f, -1);
+            History h = new History();
+            Is(false, h.Undo(c), "nothing to undo");
+            h.Record(c, "remove fence");
+            c.Fences.Remove(f); c.Assign("a", c.Inbox, -1); c.DefaultColor = "#123456";
+            Is("remove fence", h.NextUndo, "names the step");
+            Is(true, h.Undo(c), "undo");
+            Is("one", c.OwnerOf("a").Title, "fence and its icon come back");
+            Is("#123456", c.DefaultColor, "settings are left alone");
+            Is(true, h.Redo(c), "redo");
+            Is(true, c.OwnerOf("a").Inbox, "redo removes it again");
+            h.Renamed("a", "b"); c.Rename("a", "b"); h.Undo(c);
+            Is("one", c.OwnerOf("b").Title, "undo follows files renamed since");
+            h.Record(c, "x");
+            Is(null, h.NextRedo, "a new change clears redo");
+            for (int i = 0; i < 80; i++) h.Record(c, "x");
+            int n = 0; while (h.Undo(c)) n++;
+            Is(50, n, "history is capped");
+        }
+
+        static void FinderTests()
+        {
+            Is(0, Finder.Rank("cal", "Calculator"), "start of name");
+            Is(1, Finder.Rank("map", "Character Map"), "start of word");
+            Is(1, Finder.Rank("a", "ba a"), "later word start beats an earlier middle match");
+            Is(2, Finder.Rank("lat", "Calculator"), "middle");
+            Is(3, Finder.Rank("quote fence", "Fence quotes"), "words in any order");
+            Is(-1, Finder.Rank("zebra", "Calculator"), "no match");
+            Is(-1, Finder.Rank("  ", "Calculator"), "blank query");
+        }
+
+        static void UpdateTests()
+        {
+            Is(new Version(1, 4, 0), ReleaseInfo.Parse("{\"id\":1,\"tag_name\": \"v1.4.0\",\"name\":\"x\"}"), "reads the tag");
+            Is(new Version(2, 0, 0), ReleaseInfo.Parse("{\"tag_name\":\"2.0\"}"), "short tag");
+            Is(null, ReleaseInfo.Parse("{\"message\":\"rate limited\"}"), "no tag");
+            Is(null, ReleaseInfo.Parse("{\"tag_name\":\"v1.4.0-beta\"}"), "ignores odd tags");
+            Is(true, ReleaseInfo.IsNewer(new Version(1, 10, 0), new Version(1, 9, 0, 0)), "numeric, not alphabetic");
+            Is(false, ReleaseInfo.IsNewer(new Version(1, 3, 0), new Version(1, 3, 0, 0)), "same version");
+            Is(false, ReleaseInfo.IsNewer(null, new Version(1, 0)), "unreachable");
         }
 
         static void GeometryTests()

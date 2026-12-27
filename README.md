@@ -11,11 +11,12 @@ PicketFence adds neat, see-through panels to your desktop that you can move, res
 
 ## Get started
 
-1. Download the zip from the [latest release](https://github.com/windowsxpchan/PicketFence/releases/latest) and unzip it anywhere.
-2. Run `PicketFence.exe`. Keep `PicketFence.exe.config` next to it.
-3. Your icons stay where they are. Say **Yes** to sort them into fences by type, or **No** to do it yourself.
+1. Download **Setup** from the [latest release](https://github.com/windowsxpchan/PicketFence/releases/latest) and run it. It installs just for you, with no administrator rights.
+2. Your icons stay where they are. Say **Yes** to sort them into fences by type, or **No** to do it yourself.
 
-PicketFence starts with Windows from then on. To stop that, untick **Start with Windows** in Settings. There's no installer, no account and nothing else to download. The app isn't code-signed, so Windows may show a SmartScreen warning on first run.
+Prefer no installer? Get the zip instead, unzip it anywhere and run `PicketFence.exe`, keeping `PicketFence.exe.config` next to it.
+
+PicketFence starts with Windows from then on. To stop that, untick **Start with Windows** in Settings. The app isn't code-signed, so Windows may show a SmartScreen warning on first run.
 
 <p align="center"><img src="assets/screenshot.png" alt="A demo desktop with fences for apps, pictures, documents and folders, a live folder list and a rolled-up fence" width="100%"></p>
 
@@ -32,6 +33,9 @@ PicketFence starts with Windows from then on. To stop that, untick **Start with 
 | 👻 **Quick hide** | Double-click the empty desktop to clear everything. Do it again to bring it back. |
 | 🔭 **Peek** | Ctrl+Alt+Space lifts the fences above your windows (Ctrl+Alt+F if that's taken). |
 | 🪟 **Truly see-through** | Your real desktop shows behind every fence. Set the tint from solid to none, or turn on frosted glass. |
+| ↩️ **Undo** | Ctrl+Z takes back moves, removed fences, tidying and restyling. |
+| 🔎 **Search** | Click the desktop and start typing to find an icon in any fence. |
+| 🛟 **Crash safety** | If the app is ever force-closed, your normal icons come straight back. |
 | 📸 **Snapshots** | Save a layout and restore it later. Positions are also remembered per monitor setup. |
 
 Right-clicking an icon or the empty desktop opens the normal Windows menu, and thumbnails, drag and drop, copy and paste, renaming and the Recycle Bin all work too.
@@ -56,22 +60,24 @@ Groups: `@apps` `@folders` `@documents` `@images` `@media` `@archives` `@code`. 
 | Ctrl + scroll | Change icon size, in a fence or on the desktop |
 | F2 | Rename the selected item, or the fence if nothing is selected |
 | Alt while dragging a fence | Skip snapping |
-| Start typing | Jump to an item |
+| Start typing, or Ctrl+F | Search every fence, portal and loose icon |
+| Ctrl+Z / Ctrl+Y | Undo or redo a layout change |
 
 ## Good to know
 
 - **Dragging in files from elsewhere** works like the normal desktop: they move from the same drive and copy from another. Hold Ctrl to copy or Shift to move.
-- **Icons missing after a crash?** Run `PicketFence.exe --restore`.
+- **Undo covers the layout,** not changes to the files themselves, such as deleting or copying.
+- **You'll see two PicketFence processes.** The small one only waits to bring your icons back if the main one is killed. If both are killed, run `PicketFence.exe --restore`.
 - **View and Sort by** in the desktop's right-click menu only affect Explorer's own icons. Use **Line up loose icons** in the PicketFence menu instead.
 - **Moving the app?** Move the exe and its config file together, then run it once so it can update its startup entry.
-- **Uninstalling:** untick **Start with Windows**, exit, then delete the files.
+- **Uninstalling:** use Windows' **Apps** settings (**Programs and Features** on Windows 7). For the zip version, untick **Start with Windows**, exit, then delete the files.
 - **Your layout** is stored in `%APPDATA%\PicketFence`. For a portable copy, put an empty `portable.txt` beside the exe.
 - **Mixed display scaling:** fences use the main monitor's scaling, so they can look slightly soft on a monitor with a different one.
-- **Privacy:** the app makes no network connections.
+- **Updates and privacy:** once a day the app asks GitHub for the latest version number and tells you if there's a newer one. It sends nothing about you or your files, never installs anything by itself, and can be turned off in Settings. That's its only network connection. On Windows 7 the check needs TLS 1.2 updates; without them, look at the releases page now and then.
 
 ### Compatibility
 
-It runs on .NET 3.5, which is part of Windows 7, or on .NET 4.x, which is part of Windows 8 and later. Version 1.2 was tested on Windows 11 under both runtimes. It uses only features available since Windows 7, but hasn't yet been run on a real Windows 7, 8 or 10 PC. [Reports are welcome](https://github.com/windowsxpchan/PicketFence/issues).
+It runs on .NET 3.5, which is part of Windows 7, or on .NET 4.x, which is part of Windows 8 and later. Version 1.3 was tested on Windows 11 under both runtimes. It uses only features available since Windows 7, but hasn't yet been run on a real Windows 7, 8 or 10 PC. [Reports are welcome](https://github.com/windowsxpchan/PicketFence/issues).
 
 ## Build it
 

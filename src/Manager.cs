@@ -22,7 +22,7 @@ namespace PicketFence
         public string HotkeyName;
         public List<ShellItem> DragItems; public FenceWindow DragSource;
 
-        readonly bool demo;
+        readonly bool demo, updates;
         readonly Dictionary<string, FenceWindow> windows = new Dictionary<string, FenceWindow>();
         readonly List<FileSystemWatcher> watchers = new List<FileSystemWatcher>();
         readonly Timer syncTimer = new Timer(), saveTimer = new Timer(), pulse = new Timer();
@@ -30,13 +30,17 @@ namespace PicketFence
         readonly Control ui = new Control();
         readonly Sink sink;
         SettingsForm settings;
+        readonly History history = new History();
+        SearchBox search;
+        Version newVersion;
+        bool checking;
         bool hidden, exiting, peekSettling;
         long recycled = -1;
         string screens;
 
-        public Manager(Store store, bool demo, bool autostart)
+        public Manager(Store store, bool demo, bool autostart, bool updates)
         {
-            Store = store; this.demo = demo;
+            Store = store; this.demo = demo; this.updates = updates;
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) Dpi = g.DpiX / 96f;
             ui.CreateControl();
             IntPtr force = ui.Handle;
@@ -82,6 +86,57 @@ namespace PicketFence
             windows[f.Id] = w;
             if (!hidden || f.KeepVisible) { w.Show(); w.Attach(); w.Render(); }
             return w;
+        }
+
+        public ICollection<FenceWindow> Windows { get { return windows.Values; } }
+
+        // ---- undo --------------------------------------------------------------------------
+
+        /// <summary>Call just before changing the layout, with what the change is ("move fence").</summary>
+        public void Checkpoint(string what) { history.Record(Config, what); }
+
+        /// <summary>Deferred, because undoing replaces the very window whose key press asked for it.</summary>
+        public void UndoSoon(bool redo) { ui.BeginInvoke(new MethodInvoker(delegate { Undo(redo); })); }
+
+        void Undo(bool redo)
+        {
+            if (DragItems != null || !(redo ? history.Redo(Config) : history.Undo(Config))) return;
+            EndPeek();
+            FitToScreens(); Rebuild(); Watch(); SaveSoon();
+            FenceWindow l = LooseWindow;
+            if (l != null && l.Visible) l.Activate(); // so Ctrl+Z can be pressed again
+        }
+
+        public void ShowSearch(string text)
+        {
+            if (search != null && !search.IsDisposed) { search.Activate(); return; }
+            if (hidden) SetHidden(false);
+            search = new SearchBox(this, text);
+            search.Show();
+        }
+
+        // ---- updates -----------------------------------------------------------------------
+
+        /// <summary>Asks GitHub for the latest version. Quiet unless there is news, or the user asked.</summary>
+        public void CheckUpdates(Action<string> report)
+        {
+            if (checking) return;
+            checking = true;
+            Config.LastUpdateCheck = DateTime.UtcNow; SaveSoon();
+            Updates.Check(ui, delegate(Version v)
+            {
+                checking = false;
+                if (exiting) return;
+                bool newer = ReleaseInfo.IsNewer(v, Updates.Current);
+                bool news = newer && !v.Equals(newVersion);
+                if (newer) newVersion = v;
+                if (report != null) report(v == null ? "Couldn't reach GitHub." : newer ? "Version " + v + " is available." : "You're up to date.");
+                else if (news)
+                {
+                    Log.Write("Version " + v + " is available", null);
+                    tray.ShowBalloonTip(10000, "PicketFence " + v + " is available", "Click to open the download page.", ToolTipIcon.Info);
+                }
+            });
         }
 
         FenceWindow LooseWindow { get { FenceWindow w; return windows.TryGetValue(Config.Inbox.Id, out w) ? w : null; } }
@@ -131,7 +186,14 @@ namespace PicketFence
             }
         }
 
-        public void BoundsChanged(FenceWindow w) { w.Model.Remember(screens); SaveSoon(); }
+        public void BoundsChanged(FenceWindow w, Rectangle before, string what)
+        {
+            Rectangle now = w.Model.Bounds;
+            w.Model.Bounds = before;
+            Checkpoint(what);
+            w.Model.Bounds = now;
+            w.Model.Remember(screens); SaveSoon();
+        }
 
         public void RefreshAll() { foreach (FenceWindow w in windows.Values) w.ModelChanged(); }
 
@@ -148,6 +210,7 @@ namespace PicketFence
                 if (!Peeking) Rebuild();
             }
             KeepIconsHidden();
+            if (updates && Config.CheckUpdates && (DateTime.UtcNow - Config.LastUpdateCheck).Duration().TotalHours >= 24) CheckUpdates(null);
             if (Wallpaper.Refresh()) RefreshAll();
             long n = Shell.RecycleCount();
             if (n != recycled) { if (recycled >= 0) { Icons.Forget(Shell.RecycleBin); foreach (FenceWindow w in windows.Values) if (w.Contains(Shell.RecycleBin)) w.RequestRender(); } recycled = n; }
@@ -219,7 +282,7 @@ namespace PicketFence
             }
         }
 
-        public void Renamed(string from, string to) { Config.Rename(from, to); SaveSoon(); }
+        public void Renamed(string from, string to) { Config.Rename(from, to); history.Renamed(from, to); SaveSoon(); }
 
         public bool AllOnDesktop(string[] files)
         {
@@ -279,6 +342,7 @@ namespace PicketFence
                 return;
             }
             Store.Snapshot(Config, "Before restore " + DateTime.Now.ToString("yyyy-MM-dd HH.mm"));
+            Checkpoint("restore snapshot");
             Config = c;
             FitToScreens(); Rebuild(); Watch(); ApplySettings(); SaveNow();
         }
@@ -302,6 +366,7 @@ namespace PicketFence
             SetHidden(false);
             Rectangle r;
             using (DrawOverlay o = new DrawOverlay(Dpi)) { if (o.ShowDialog() != DialogResult.OK) return; r = o.Result; }
+            Checkpoint("new fence");
             Fence f = Create(folder == null ? "New fence" : FolderTitle(folder), r);
             f.Folder = folder;
             Add(f);
@@ -327,6 +392,7 @@ namespace PicketFence
             string q = f.IsPortal ? "Remove the \"" + f.Title + "\" portal? The folder and its files stay where they are."
                 : "Remove \"" + f.Title + "\"? Its " + w.Items.Count + " item(s) go back to the open desktop. No files are deleted.";
             if (MessageBox.Show(q, "PicketFence", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            Checkpoint("remove fence");
             Config.Fences.Remove(f);
             windows.Remove(f.Id);
             foreach (string p in f.Items) Config.Assign(p, Config.Inbox, -1);
@@ -344,6 +410,7 @@ namespace PicketFence
         public void Tidy()
         {
             Store.Snapshot(Config, "Before tidy " + DateTime.Now.ToString("yyyy-MM-dd HH.mm"));
+            Checkpoint("tidy desktop");
             SetHidden(false);
             Dictionary<string, List<ShellItem>> found = new Dictionary<string, List<ShellItem>>();
             List<ShellItem> loose = new List<ShellItem>();
@@ -391,6 +458,7 @@ namespace PicketFence
             Shell.Sort(loose, NameOrder());
             FenceWindow w = LooseWindow;
             if (w == null) return;
+            Checkpoint("line up icons");
             Point?[] none = new Point?[loose.Count];
             Rectangle[] at = Geometry.PlaceIcons(none, w.CellSize, WorkAreas(), OtherBounds(w));
             for (int i = 0; i < loose.Count; i++) Config.Inbox.SetSpot(loose[i].Path, at[i].Location);
@@ -465,8 +533,15 @@ namespace PicketFence
             settings.Show(); settings.Activate();
         }
 
+        public static void OpenDownloads()
+        {
+            try { using (System.Diagnostics.Process.Start(Updates.Download)) { } }
+            catch (Exception ex) { Log.Write("Could not open the browser", ex); }
+        }
+
         void BuildTray()
         {
+            tray.BalloonTipClicked += delegate { OpenDownloads(); };
             tray.Icon = Theme.AppIcon(SystemInformation.SmallIconSize);
             tray.Text = "PicketFence";
             ContextMenuStrip m = Theme.Menu();
@@ -487,8 +562,17 @@ namespace PicketFence
             m.Add(Item("Tidy my desktop into fences", delegate { Tidy(); }));
             m.Add(Item("Line up loose icons", delegate { LineUp(); }));
             m.Add(new ToolStripSeparator());
+            ToolStripMenuItem undo = Item(history.NextUndo == null ? "Undo" : "Undo " + history.NextUndo, delegate { UndoSoon(false); });
+            undo.Enabled = history.NextUndo != null; undo.ShortcutKeyDisplayString = "Ctrl+Z";
+            ToolStripMenuItem redo = Item(history.NextRedo == null ? "Redo" : "Redo " + history.NextRedo, delegate { UndoSoon(true); });
+            redo.Enabled = history.NextRedo != null; redo.ShortcutKeyDisplayString = "Ctrl+Y";
+            ToolStripMenuItem find = Item("Search…", delegate { ShowSearch(""); });
+            find.ShortcutKeyDisplayString = "Ctrl+F";
+            m.Add(undo); m.Add(redo); m.Add(find);
+            m.Add(new ToolStripSeparator());
             if (isTray)
             {
+                if (newVersion != null) m.Add(Item("Get version " + newVersion + "…", delegate { OpenDownloads(); }));
                 ToolStripMenuItem peek = Item("Bring fences to front", delegate { TogglePeek(); });
                 if (HotkeyName != null) peek.ShortcutKeyDisplayString = HotkeyName;
                 m.Add(peek);
@@ -517,32 +601,32 @@ namespace PicketFence
             for (int i = 0; i < sizes.Length; i++)
             {
                 int size = sizes[i];
-                view.DropDownItems.Add(Check(names[i], f.View == ViewMode.Icons && f.IconSize == size, delegate { f.View = ViewMode.Icons; f.IconSize = size; done(null, null); }));
+                view.DropDownItems.Add(Check(names[i], f.View == ViewMode.Icons && f.IconSize == size, delegate { Checkpoint("change fence look"); f.View = ViewMode.Icons; f.IconSize = size; done(null, null); }));
             }
-            view.DropDownItems.Add(Check("List", f.View == ViewMode.List, delegate { f.View = ViewMode.List; done(null, null); }));
+            view.DropDownItems.Add(Check("List", f.View == ViewMode.List, delegate { Checkpoint("change fence look"); f.View = ViewMode.List; done(null, null); }));
             view.DropDownItems.Add(new ToolStripSeparator());
-            view.DropDownItems.Add(Check("Picket trim", f.Pickets, delegate { f.Pickets = !f.Pickets; done(null, null); }));
+            view.DropDownItems.Add(Check("Picket trim", f.Pickets, delegate { Checkpoint("change fence look"); f.Pickets = !f.Pickets; done(null, null); }));
             view.DropDownItems.Add(Check("Stay visible when fences are hidden", f.KeepVisible, delegate { f.KeepVisible = !f.KeepVisible; SaveSoon(); }));
             foreach (SortMode mode in (SortMode[])Enum.GetValues(typeof(SortMode)))
             {
                 SortMode pick = mode;
                 if (f.IsPortal && pick == SortMode.Manual) continue;
                 bool on = f.Sort == pick || (f.IsPortal && pick == SortMode.Name && f.Sort == SortMode.Manual);
-                sort.DropDownItems.Add(Check(pick.ToString(), on, delegate { f.Sort = pick; SaveSoon(); Sync(); }));
+                sort.DropDownItems.Add(Check(pick.ToString(), on, delegate { Checkpoint("sort fence"); f.Sort = pick; SaveSoon(); Sync(); }));
             }
             sort.DropDownItems.Add(new ToolStripSeparator());
-            sort.DropDownItems.Add(Check("Reverse", f.Descending, delegate { f.Descending = !f.Descending; SaveSoon(); Sync(); }));
+            sort.DropDownItems.Add(Check("Reverse", f.Descending, delegate { Checkpoint("sort fence"); f.Descending = !f.Descending; SaveSoon(); Sync(); }));
             for (int i = 0; i < Theme.Colours.GetLength(0); i++)
             {
                 string hex = Theme.Colours[i, 1];
-                ToolStripMenuItem c = Item(Theme.Colours[i, 0], delegate { f.Color = hex; done(null, null); });
+                ToolStripMenuItem c = Item(Theme.Colours[i, 0], delegate { Checkpoint("change fence look"); f.Color = hex; done(null, null); });
                 c.Image = Theme.Swatch(FenceWindow.Parse(hex));
                 colour.DropDownItems.Add(c);
             }
             m.Items.AddRange(new ToolStripItem[] { view, sort, colour });
             m.Items.Add(Item("Fence options…", delegate
             {
-                using (FenceDialog d = new FenceDialog(f)) if (d.ShowDialog() == DialogResult.OK) { w.ModelChanged(); SaveSoon(); if (d.ApplyRule) ApplyRule(f); Sync(); }
+                using (FenceDialog d = new FenceDialog(f, delegate { Checkpoint("change fence options"); })) if (d.ShowDialog() == DialogResult.OK) { w.ModelChanged(); SaveSoon(); if (d.ApplyRule) ApplyRule(f); Sync(); }
             }));
             ToolStripMenuItem rm = Item("Remove fence", delegate { Remove(w); });
             m.Items.Add(rm);

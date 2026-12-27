@@ -96,6 +96,8 @@ namespace PicketFence
         public bool Locked = false;
         public bool Frosted = false;
         public bool HoverExpand = true;
+        public bool CheckUpdates = true;
+        public DateTime LastUpdateCheck;
         public string DefaultColor = "#1E2A38";
         public int DefaultOpacity = 25;
         public int DefaultIconSize = 48;
@@ -182,7 +184,57 @@ namespace PicketFence
             inbox.View = ViewMode.Icons; inbox.Sort = SortMode.Manual;
         }
 
+        public Config Clone()
+        {
+            XmlSerializer x = new XmlSerializer(typeof(Config));
+            using (MemoryStream m = new MemoryStream()) { x.Serialize(m, this); m.Position = 0; return (Config)x.Deserialize(m); }
+        }
+
         public Fence Inbox { get { foreach (Fence f in Fences) if (f.Inbox) return f; return null; } }
+    }
+
+    /// <summary>Undo and redo for the arrangement of fences and icons. Settings and files on disk are not part of it.</summary>
+    public class History
+    {
+        class Step { public string What; public Config State; }
+        const int Limit = 50;
+        readonly List<Step> undo = new List<Step>(), redo = new List<Step>();
+
+        public string NextUndo { get { return undo.Count == 0 ? null : undo[undo.Count - 1].What; } }
+        public string NextRedo { get { return redo.Count == 0 ? null : redo[redo.Count - 1].What; } }
+
+        /// <summary>Call just before a change.</summary>
+        public void Record(Config now, string what)
+        {
+            Push(undo, now, what);
+            if (undo.Count > Limit) undo.RemoveAt(0);
+            redo.Clear();
+        }
+
+        static void Push(List<Step> to, Config now, string what)
+        {
+            Step s = new Step(); s.What = what; s.State = now.Clone();
+            to.Add(s);
+        }
+
+        public bool Undo(Config c) { return Swap(c, undo, redo); }
+        public bool Redo(Config c) { return Swap(c, redo, undo); }
+
+        static bool Swap(Config c, List<Step> from, List<Step> to)
+        {
+            if (from.Count == 0) return false;
+            Step s = from[from.Count - 1]; from.RemoveAt(from.Count - 1);
+            Push(to, c, s.What);
+            c.Fences = s.State.Fences;
+            return true;
+        }
+
+        /// <summary>Files renamed on disk must keep their place when an older state comes back.</summary>
+        public void Renamed(string from, string to)
+        {
+            foreach (Step s in undo) s.State.Rename(from, to);
+            foreach (Step s in redo) s.State.Rename(from, to);
+        }
     }
 
     /// <summary>Loads and saves the layout, plus named snapshots of it.</summary>

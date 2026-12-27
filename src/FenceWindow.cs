@@ -31,7 +31,6 @@ namespace PicketFence
 
         Drag drag; Point downAt; Rectangle downBounds; string edges = ""; int downScroll; Rectangle marquee;
         bool collapseSelectionOnUp;
-        string typed = ""; int typedAt;
 
         public FenceWindow(Manager mgr, Fence model)
         {
@@ -659,7 +658,7 @@ namespace PicketFence
             Drag was = drag; drag = Drag.None;
             if (was == Drag.Move || was == Drag.Size)
             {
-                if (Model.Bounds != downBounds) mgr.BoundsChanged(this);
+                if (Model.Bounds != downBounds) mgr.BoundsChanged(this, downBounds, was == Drag.Move ? "move fence" : "resize fence");
                 return;
             }
             if (e.Button == MouseButtons.Left)
@@ -747,6 +746,10 @@ namespace PicketFence
                     List<string> del = RealPaths(Selection());
                     if (del.Count > 0) { Shell.Recycle(Handle, del); mgr.SyncSoon(); }
                     return true;
+                case Keys.Control | Keys.Z: mgr.UndoSoon(false); return true;
+                case Keys.Control | Keys.Y:
+                case Keys.Control | Keys.Shift | Keys.Z: mgr.UndoSoon(true); return true;
+                case Keys.Control | Keys.F: mgr.ShowSearch(""); return true;
                 case Keys.Control | Keys.A: foreach (ShellItem i in items) selected[i.Path] = true; RequestRender(); return true;
                 case Keys.Control | Keys.C: ToClipboard(false); return true;
                 case Keys.Control | Keys.X: ToClipboard(true); return true;
@@ -758,12 +761,8 @@ namespace PicketFence
         protected override void OnKeyPress(KeyPressEventArgs e)
         {
             base.OnKeyPress(e);
-            if (char.IsControl(e.KeyChar)) return;
-            int now = Environment.TickCount;
-            typed = unchecked(now - typedAt) > 900 ? e.KeyChar.ToString() : typed + e.KeyChar;
-            typedAt = now;
-            for (int i = 0; i < items.Count; i++)
-                if (items[i].Name.StartsWith(typed, StringComparison.CurrentCultureIgnoreCase)) { SelectOnly(i); return; }
+            if (char.IsControl(e.KeyChar) || e.KeyChar == ' ') return;
+            mgr.ShowSearch(e.KeyChar.ToString());
         }
 
         bool StepLoose(Keys k)
@@ -796,6 +795,13 @@ namespace PicketFence
             Rectangle r = CellRect(i), b = Body;
             if (r.Top < b.Top) ScrollTo(scroll + r.Top - b.Top); else if (r.Bottom > b.Bottom) ScrollTo(scroll + r.Bottom - b.Bottom);
             RequestRender();
+        }
+
+        /// <summary>Points out an item found by search.</summary>
+        public void Reveal(string path)
+        {
+            mgr.FenceClicked(this);
+            for (int i = 0; i < items.Count; i++) if (items[i].Path == path) { SelectOnly(i); return; }
         }
 
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); RequestRender(); }
@@ -832,7 +838,8 @@ namespace PicketFence
             Rectangle r = RectangleToScreen(new Rectangle(S(10), PicketH + S(3), Model.W - S(20), S(24)));
             new InlineEdit(r, Model.Title, Model.Title.Length, titleFont, delegate(string t)
             {
-                if (t.Trim().Length == 0) return;
+                if (t.Trim().Length == 0 || t.Trim() == Model.Title) return;
+                mgr.Checkpoint("rename fence");
                 Model.Title = t.Trim(); ModelChanged(); mgr.SaveSoon();
             }).Show();
         }
@@ -945,11 +952,16 @@ namespace PicketFence
             }
             else if (Loose && (files != null || IsReorder(e)))
             {
+                if (IsReorder(e) || mgr.AllOnDesktop(files)) mgr.Checkpoint("move icons");
                 SetSpots(new Point(e.X, e.Y), files);
                 if (IsReorder(e)) mgr.Reassign(mgr.DragItems, this, -1);
                 else mgr.Import(this, files, fx == DragDropEffects.Copy, -1);
             }
-            else if (IsReorder(e)) mgr.Reassign(mgr.DragItems, this, IndexInModel(index));
+            else if (IsReorder(e))
+            {
+                mgr.Checkpoint("move icons");
+                mgr.Reassign(mgr.DragItems, this, IndexInModel(index));
+            }
             else if (files != null) mgr.Import(this, files, fx == DragDropEffects.Copy, IndexInModel(index));
         }
 

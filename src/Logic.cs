@@ -68,6 +68,40 @@ namespace PicketFence
         }
     }
 
+    public static class Finder
+    {
+        /// <summary>Lower is better; -1 means no match. Start of name, then start of a word, then anywhere, then scattered words.</summary>
+        public static int Rank(string query, string name)
+        {
+            query = query.Trim();
+            if (query.Length == 0 || name == null) return -1;
+            int at = name.IndexOf(query, StringComparison.CurrentCultureIgnoreCase);
+            if (at == 0) return 0;
+            for (int i = at; i > 0; i = i + 1 < name.Length ? name.IndexOf(query, i + 1, StringComparison.CurrentCultureIgnoreCase) : -1)
+                if (!char.IsLetterOrDigit(name[i - 1])) return 1;
+            if (at > 0) return 2;
+            foreach (string word in query.Split(' '))
+                if (word.Length > 0 && name.IndexOf(word, StringComparison.CurrentCultureIgnoreCase) < 0) return -1;
+            return 3;
+        }
+    }
+
+    public static class ReleaseInfo
+    {
+        /// <summary>Reads the version out of GitHub's release description, or null if there isn't a sensible one.</summary>
+        public static Version Parse(string json)
+        {
+            System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(json ?? "", "\"tag_name\"\\s*:\\s*\"v?(\\d{1,5})\\.(\\d{1,5})(?:\\.(\\d{1,5}))?\"");
+            if (!m.Success) return null;
+            return new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 0);
+        }
+
+        public static bool IsNewer(Version latest, Version mine)
+        {
+            return latest != null && latest > new Version(mine.Major, mine.Minor, Math.Max(0, mine.Build));
+        }
+    }
+
     public static class Geometry
     {
         /// <summary>Nudges a moving rectangle so its edges line up with nearby edges.</summary>

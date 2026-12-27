@@ -46,4 +46,46 @@ if ($Package) {
     if (Test-Path $zip) { Remove-Item $zip }
     Compress-Archive "$out\PicketFence.exe", "$out\PicketFence.exe.config", "$root\LICENSE" $zip
     Write-Host "Packaged $zip"
+
+    # IExpress ships with Windows. Its small native wrapper unpacks the app and runs its own --install.
+    $setup = "$out\PicketFence-$v-Setup.exe"
+    if (Test-Path $setup) { Remove-Item $setup }
+    $sed = "$out\setup.sed"
+    Set-Content $sed -Encoding Default @"
+[Version]
+Class=IEXPRESS
+SEDVersion=3
+[Options]
+PackagePurpose=InstallApp
+ShowInstallProgramWindow=0
+HideExtractAnimation=1
+UseLongFileName=1
+InsideCompressed=0
+CAB_FixedSize=0
+CAB_ResvCodeSigning=0
+RebootMode=N
+InstallPrompt=
+DisplayLicense=
+FinishMessage=
+TargetName=$setup
+FriendlyName=PicketFence setup
+AppLaunched=PicketFence.exe --install
+PostInstallCmd=<None>
+AdminQuietInstCmd=PicketFence.exe --install --quiet
+UserQuietInstCmd=PicketFence.exe --install --quiet
+SourceFiles=SourceFiles
+[Strings]
+FILE0="PicketFence.exe"
+FILE1="PicketFence.exe.config"
+[SourceFiles]
+SourceFiles0=$out\
+[SourceFiles0]
+%FILE0%=
+%FILE1%=
+"@
+    $iexpress = "$env:WINDIR\SysWOW64\iexpress.exe" # the 32-bit wrapper runs on every Windows
+    if (-not (Test-Path $iexpress)) { $iexpress = "$env:WINDIR\System32\iexpress.exe" }
+    Start-Process $iexpress -ArgumentList "/N", "/Q", "setup.sed" -WorkingDirectory $out -Wait # it rejects quoted paths
+    if (-not (Test-Path $setup)) { throw 'The installer was not created' }
+    Write-Host "Packaged $setup"
 }
