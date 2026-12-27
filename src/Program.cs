@@ -9,8 +9,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("PicketFence")]
 [assembly: AssemblyDescription("Tidy fences for your desktop icons")]
 [assembly: AssemblyCopyright("MIT licence")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace PicketFence
 {
@@ -57,7 +57,7 @@ namespace PicketFence
                 };
                 try
                 {
-                    Manager m = new Manager(store, demo);
+                    Manager m = new Manager(store, demo, !demo && !opt.ContainsKey("--data"));
                     if (opt.ContainsKey("--shot")) m.Shot(Path.GetFullPath(opt["--shot"]), Wallpaper.Override);
                     Application.Run(m);
                 }

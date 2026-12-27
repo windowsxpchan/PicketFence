@@ -109,6 +109,9 @@ namespace PicketFence
         public static extern void SHCreateShellItemArrayFromIDLists(uint count, IntPtr[] pidls, [MarshalAs(UnmanagedType.Interface)] out IShellItemArray array);
         [DllImport("shell32.dll")] public static extern int SHGetSpecialFolderPath(IntPtr h, StringBuilder path, int csidl, bool create);
 
+        [DllImport("shell32.dll", PreserveSig = false)]
+        public static extern void SHCreateItemWithParent(IntPtr parent, IShellFolder folder, IntPtr child, [MarshalAs(UnmanagedType.LPStruct)] Guid iid, [MarshalAs(UnmanagedType.Interface)] out object item);
+
         public static string ClassName(IntPtr h)
         {
             StringBuilder sb = new StringBuilder(128);
@@ -154,6 +157,49 @@ namespace PicketFence
         [PreserveSig] int GetCommandString(UIntPtr id, uint type, IntPtr reserved, IntPtr name, int max);
         [PreserveSig] int HandleMenuMsg(uint msg, IntPtr w, IntPtr l);
         [PreserveSig] int HandleMenuMsg2(uint msg, IntPtr w, IntPtr l, out IntPtr result);
+    }
+
+    [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IShellItem
+    {
+        void BindToHandler(); void GetParent();
+        [PreserveSig] int GetDisplayName(uint kind, [MarshalAs(UnmanagedType.LPWStr)] out string name);
+    }
+
+    [ComImport, Guid("000214e6-0000-0000-c000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IShellFolder { }
+
+    // The interfaces below are only used to ask Explorer where its icons are. Unused slots just hold their place.
+    [ComImport, Guid("85CB6900-4D95-11CF-960C-0080C7F4EE85"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+    internal interface IShellWindows
+    {
+        void Count(); void Item(); void NewEnum(); void Register(); void RegisterPending(); void Revoke(); void OnNavigate(); void OnActivated();
+        [return: MarshalAs(UnmanagedType.IDispatch)]
+        object FindWindowSW([In] ref object loc, [In] ref object root, int cls, out int hwnd, int options);
+    }
+
+    [ComImport, Guid("6d5140c1-7436-11ce-8034-00aa006009fa"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IOleServiceProvider
+    {
+        void QueryService([MarshalAs(UnmanagedType.LPStruct)] Guid service, [MarshalAs(UnmanagedType.LPStruct)] Guid iid, [MarshalAs(UnmanagedType.Interface)] out object result);
+    }
+
+    [ComImport, Guid("000214e2-0000-0000-c000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IShellBrowser
+    {
+        void S1(); void S2(); void S3(); void S4(); void S5(); void S6(); void S7(); void S8(); void S9(); void S10(); void S11(); void S12();
+        void QueryActiveShellView([MarshalAs(UnmanagedType.IUnknown)] out object view);
+    }
+
+    [ComImport, Guid("cde725b0-ccc9-4519-917e-325d72fab4ce"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IFolderView
+    {
+        void S1(); void S2();
+        void GetFolder([MarshalAs(UnmanagedType.LPStruct)] Guid iid, [MarshalAs(UnmanagedType.Interface)] out object folder);
+        void Item(int index, out IntPtr pidl);
+        void ItemCount(uint flags, out int count);
+        void S6(); void S7(); void S8();
+        void GetItemPosition(IntPtr pidl, out Native.POINT at);
     }
 
     /// <summary>Windows 8+ only; callers fall back to SystemParametersInfo when creation fails.</summary>

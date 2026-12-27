@@ -243,7 +243,7 @@ namespace PicketFence
             TrackBar op = Row("Tint strength", Slider(f.Opacity));
             CheckBox pick = Tick("Picket trim along the top", f.Pickets), keep = Tick("Stay visible when fences are hidden", f.KeepVisible);
             TextBox rule = new TextBox(); rule.Text = f.Rule; rule.Width = 260; CheckBox now = null;
-            if (!f.IsPortal && !f.Inbox)
+            if (!f.IsPortal)
             {
                 Row("Collect items like", rule);
                 Label l = new Label(); l.AutoSize = true; l.MaximumSize = new Size(390, 0); l.ForeColor = Color.DimGray;
@@ -273,7 +273,7 @@ namespace PicketFence
             mgr = m;
             Heading("Desktop");
             Bind(Tick("Start with Windows", Autostart), delegate(bool v) { Autostart = v; });
-            Bind(Tick("Hide Explorer's own desktop icons", m.Config.HideNativeIcons), delegate(bool v) { m.Config.HideNativeIcons = v; });
+            Bind(Tick("Let PicketFence show the desktop icons", m.Config.HideNativeIcons), delegate(bool v) { m.Config.HideNativeIcons = v; });
             Bind(Tick("Double-click the desktop to hide or show fences", m.Config.DoubleClickHides), delegate(bool v) { m.Config.DoubleClickHides = v; });
             Bind(Tick((m.HotkeyName ?? "Ctrl+Alt+Space") + " brings fences to the front", m.Config.PeekHotkey), delegate(bool v) { m.Config.PeekHotkey = v; });
             Bind(Tick("Open rolled-up fences on hover", m.Config.HoverExpand), delegate(bool v) { m.Config.HoverExpand = v; });
@@ -316,6 +316,21 @@ namespace PicketFence
             snaps.Items.Clear();
             foreach (string f in mgr.Store.Snapshots()) { Snap s = new Snap(); s.Path = f; snaps.Items.Add(s); }
             if (snaps.Items.Count > 0) snaps.SelectedIndex = 0;
+        }
+
+        /// <summary>Turns start-up on once, and follows the exe if it was moved. The user's later choice is kept.</summary>
+        public static void PrepareAutostart(bool enable)
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey))
+                {
+                    string old = k == null ? null : k.GetValue("PicketFence") as string;
+                    if (old != null && !File.Exists(old.Trim('"'))) enable = true;
+                }
+                if (enable) Autostart = true;
+            }
+            catch (Exception ex) { Log.Write("Could not set PicketFence to start with Windows", ex); }
         }
 
         static bool Autostart

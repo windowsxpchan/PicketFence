@@ -16,13 +16,20 @@ namespace PicketFence
         [XmlAttribute] public int X, Y, W, H;
     }
 
+    /// <summary>Where a loose icon sits, in virtual-screen pixels.</summary>
+    public class Spot
+    {
+        [XmlAttribute] public string Path;
+        [XmlAttribute] public int X, Y;
+    }
+
     public class Fence
     {
         [XmlAttribute] public string Id = Guid.NewGuid().ToString("N");
         [XmlAttribute] public string Title = "New fence";
         /// <summary>Null for a desktop fence; a directory path for a folder portal.</summary>
         [XmlAttribute] public string Folder;
-        /// <summary>The catch-all that receives every desktop item no other fence claims.</summary>
+        /// <summary>Not a visible fence: the open desktop, holding every item that is not in one.</summary>
         [XmlAttribute] public bool Inbox;
         [XmlAttribute] public int X, Y, W = 340, H = 240;
         [XmlAttribute] public bool RolledUp, KeepVisible, Pickets, Descending;
@@ -34,6 +41,7 @@ namespace PicketFence
         [XmlAttribute] public string Rule = "";
         public List<string> Items = new List<string>();
         public List<Placement> Placements = new List<Placement>();
+        public List<Spot> Spots = new List<Spot>();
 
         [XmlIgnore] public bool IsPortal { get { return !string.IsNullOrEmpty(Folder); } }
         [XmlIgnore] public Rectangle Bounds
@@ -47,6 +55,19 @@ namespace PicketFence
             for (int i = 0; i < Items.Count; i++)
                 if (string.Equals(Items[i], path, StringComparison.OrdinalIgnoreCase)) return i;
             return -1;
+        }
+
+        public Spot FindSpot(string path)
+        {
+            foreach (Spot s in Spots) if (string.Equals(s.Path, path, StringComparison.OrdinalIgnoreCase)) return s;
+            return null;
+        }
+
+        public void SetSpot(string path, Point at)
+        {
+            Spot s = FindSpot(path);
+            if (s == null) { s = new Spot(); s.Path = path; Spots.Add(s); }
+            s.X = at.X; s.Y = at.Y;
         }
 
         public Placement FindPlacement(string screens)
@@ -65,7 +86,9 @@ namespace PicketFence
 
     public class Config
     {
-        [XmlAttribute] public int Version = 2;
+        [XmlAttribute] public int Version = 3;
+        /// <summary>Set when a file from before 1.2 was loaded.</summary>
+        [XmlIgnore] public bool Upgraded;
         public bool HideNativeIcons = true;
         public bool DoubleClickHides = true;
         public bool PeekHotkey = true;
@@ -106,6 +129,8 @@ namespace PicketFence
             if (string.Equals(from, to, StringComparison.OrdinalIgnoreCase)) return;
             foreach (Fence f in Fences)
             {
+                Spot s = f.FindSpot(from);
+                if (s != null) { f.Spots.RemoveAll(delegate(Spot o) { return o != s && string.Equals(o.Path, to, StringComparison.OrdinalIgnoreCase); }); s.Path = to; }
                 int i = f.IndexOf(from);
                 if (i < 0) continue;
                 int stale = f.IndexOf(to);
@@ -120,10 +145,12 @@ namespace PicketFence
             if (Version < 2)
             {
                 // 1.0 painted a blurred wallpaper behind fences by default; later versions are see-through.
-                Version = 2; Frosted = false;
+                Frosted = false;
                 if (DefaultOpacity == 62) DefaultOpacity = 25;
                 foreach (Fence f in Fences) if (f != null && f.Opacity == 62) f.Opacity = 25;
             }
+            // Before 1.2 loose icons were kept in a catch-all fence; now they sit on the desktop itself.
+            if (Version < 3) { Version = 3; Upgraded = true; }
             Fence inbox = null;
             Dictionary<string, bool> ids = new Dictionary<string, bool>();
             Fences.RemoveAll(delegate(Fence f) { return f == null; });
@@ -133,6 +160,8 @@ namespace PicketFence
                 ids[f.Id] = true;
                 if (f.Items == null) f.Items = new List<string>();
                 if (f.Placements == null) f.Placements = new List<Placement>();
+                if (f.Spots == null) f.Spots = new List<Spot>();
+                f.Spots.RemoveAll(delegate(Spot s) { return s == null || s.Path == null; });
                 if (f.Title == null) f.Title = "";
                 if (f.Rule == null) f.Rule = "";
                 f.W = Math.Max(120, f.W); f.H = Math.Max(80, f.H);
@@ -146,8 +175,11 @@ namespace PicketFence
                 inbox = new Fence();
                 inbox.Title = "Desktop"; inbox.Inbox = true;
                 inbox.Color = DefaultColor; inbox.Opacity = DefaultOpacity; inbox.IconSize = DefaultIconSize;
-                Fences.Add(inbox);
+                Fences.Insert(0, inbox);
             }
+            inbox.Title = "Desktop"; inbox.Rule = "";
+            inbox.RolledUp = inbox.Pickets = inbox.KeepVisible = false;
+            inbox.View = ViewMode.Icons; inbox.Sort = SortMode.Manual;
         }
 
         public Fence Inbox { get { foreach (Fence f in Fences) if (f.Inbox) return f; return null; } }

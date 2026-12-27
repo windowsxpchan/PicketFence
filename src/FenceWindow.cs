@@ -58,12 +58,15 @@ namespace PicketFence
         }
 
         int S(float v) { return (int)Math.Round(v * dpi); }
+        /// <summary>This window is the open desktop rather than a fence: no frame, icons placed freely.</summary>
+        public bool Loose { get { return Model.Inbox; } }
+        Rectangle[] cells = new Rectangle[0];
         int PicketH { get { return Model.Pickets ? S(11) : 0; } }
-        int TitleH { get { return S(30); } }
+        int TitleH { get { return Loose ? 0 : S(30); } }
         int HeadH { get { return PicketH + TitleH; } }
         bool Collapsed { get { return Model.RolledUp && !peekOpen; } }
         int TargetHeight() { return Collapsed ? HeadH : Model.H; }
-        Rectangle Body { get { return new Rectangle(S(8), HeadH + S(2), Model.W - S(16), Math.Max(0, (int)height - HeadH - S(9))); } }
+        Rectangle Body { get { return Loose ? new Rectangle(0, 0, Model.W, Model.H) : new Rectangle(S(8), HeadH + S(2), Model.W - S(16), Math.Max(0, (int)height - HeadH - S(9))); } }
         Rectangle MenuButton { get { return new Rectangle(Model.W - S(30), PicketH + S(3), S(24), S(24)); } }
         Rectangle RollButton { get { return new Rectangle(Model.W - S(54), PicketH + S(3), S(24), S(24)); } }
         public List<ShellItem> Items { get { return items; } }
@@ -79,12 +82,19 @@ namespace PicketFence
                 return new Size(Math.Max(S(78), IconPx + S(26)), IconPx + S(12) + itemFont.Height * 2 + S(4));
             }
         }
+        public Size CellSize { get { return Cell; } }
         int Columns { get { return Model.View == ViewMode.List ? 1 : Math.Max(1, (Body.Width - S(6)) / Cell.Width); } }
         int ContentHeight { get { return (items.Count + Columns - 1) / Columns * Cell.Height; } }
-        int MaxScroll { get { return Math.Max(0, ContentHeight - Body.Height); } }
+        int MaxScroll { get { return Loose ? 0 : Math.Max(0, ContentHeight - Body.Height); } }
 
         Rectangle CellRect(int i)
         {
+            if (Loose)
+            {
+                Rectangle l = i < cells.Length ? cells[i] : Rectangle.Empty;
+                l.Offset(-Model.X, -Model.Y);
+                return l;
+            }
             Size c = Cell; int cols = Columns; Rectangle b = Body;
             // Spread leftover width between columns so icons stay evenly spaced at any size.
             int w = Model.View == ViewMode.List ? c.Width : (b.Width - S(6)) / cols;
@@ -117,7 +127,7 @@ namespace PicketFence
 
         string EdgesAt(Point p)
         {
-            if (mgr.Config.Locked) return "";
+            if (mgr.Config.Locked || Loose) return "";
             int m = S(6); string e = "";
             int h = (int)height;
             if (p.X < m) e += "L"; else if (p.X >= Model.W - m) e += "R";
@@ -140,9 +150,33 @@ namespace PicketFence
                 if (items[i].Path == focused) focus = i;
             }
             foreach (string s in new List<string>(selected.Keys)) if (!live.ContainsKey(s)) selected.Remove(s);
+            if (Loose) PlaceLoose();
             scroll = Math.Min(scroll, MaxScroll);
             RequestRender();
         }
+
+        void PlaceLoose()
+        {
+            Point?[] spots = new Point?[items.Count];
+            Dictionary<string, Point> native = null;
+            for (int i = 0; i < items.Count; i++)
+            {
+                Spot s = Model.FindSpot(items[i].Path);
+                if (s != null) { spots[i] = new Point(s.X, s.Y); continue; }
+                // Start from wherever Explorer has it, so nothing appears to jump.
+                if (native == null) native = DesktopHost.IconPositions();
+                Point p;
+                if (native.TryGetValue(items[i].Path, out p)) spots[i] = new Point(p.X - (Cell.Width - IconPx) / 2, p.Y - S(6));
+            }
+            cells = Geometry.PlaceIcons(spots, Cell, mgr.WorkAreas(), mgr.OtherBounds(this));
+            bool added = false;
+            for (int i = 0; i < items.Count; i++)
+                if (Model.FindSpot(items[i].Path) == null) { Model.SetSpot(items[i].Path, cells[i].Location); added = true; }
+            if (added) mgr.SaveSoon();
+        }
+
+        /// <summary>True when a screen point is on the open desktop, not on one of its icons.</summary>
+        public bool IsBare(Point screen) { return Loose && HitItem(PointToClient(screen)) < 0; }
 
         public bool Contains(string path)
         {
@@ -154,6 +188,7 @@ namespace PicketFence
         {
             glassArea = Rectangle.Empty;
             Text = "PicketFence: " + Model.Title;
+            if (Loose) PlaceLoose();
             scroll = Math.Min(scroll, MaxScroll);
             anim.Start();
             RequestRender();
@@ -197,7 +232,7 @@ namespace PicketFence
             if (Math.Abs(alpha - alphaTarget) > 0.03f) { alpha += (alphaTarget - alpha) * 0.35f; busy = true; } else alpha = alphaTarget;
             if (!busy) anim.Stop();
             Render();
-            if (alpha == 0 && Visible) Hide();
+            if (alpha == 0 && Visible) { drag = Drag.None; Hide(); }
         }
 
         void HoverTick()
@@ -213,6 +248,9 @@ namespace PicketFence
 
         // ---- window plumbing ---------------------------------------------------------------
 
+        // Peek raises fences only: a raised desktop layer would cover every window.
+        bool Lifted { get { return mgr.Peeking && !Loose; } }
+
         /// <summary>
         /// Being owned by the desktop window keeps a fence above the wallpaper and visible through Win+D,
         /// while the WM_WINDOWPOSCHANGING handler keeps it underneath every ordinary window.
@@ -220,15 +258,15 @@ namespace PicketFence
         public void Attach()
         {
             if (!IsHandleCreated) return;
-            Native.SetOwner(Handle, mgr.Peeking ? IntPtr.Zero : mgr.Host); // an owned window cannot rise above the desktop
-            Native.SetWindowPos(Handle, mgr.Peeking ? Native.HWND_TOPMOST : Native.HWND_BOTTOM, 0, 0, 0, 0,
+            Native.SetOwner(Handle, Lifted ? IntPtr.Zero : mgr.OwnerFor(this)); // an owned window cannot rise above the desktop
+            Native.SetWindowPos(Handle, Lifted ? Native.HWND_TOPMOST : Native.HWND_BOTTOM, 0, 0, 0, 0,
                 Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
         }
 
         protected override void WndProc(ref Message m)
         {
             if (ShellMenu.Forward(ref m)) return;
-            if (m.Msg == Native.WM_WINDOWPOSCHANGING && mgr != null && !mgr.Peeking)
+            if (m.Msg == Native.WM_WINDOWPOSCHANGING && mgr != null && !Lifted)
             {
                 Native.WINDOWPOS p = (Native.WINDOWPOS)Marshal.PtrToStructure(m.LParam, typeof(Native.WINDOWPOS));
                 if ((p.flags & Native.SWP_NOZORDER) == 0 && p.after != Native.HWND_NOTOPMOST)
@@ -323,6 +361,12 @@ namespace PicketFence
             g.Clear(Color.Transparent);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            if (Loose)
+            {
+                g.Clear(Color.FromArgb(1, 0, 0, 0)); // invisible, but still receives clicks and drops
+                PaintItems(g, Color.White, false);
+                return;
+            }
             Color tint = Parse(Model.Color);
             // Judge legibility on what shows through as well as on the tint itself.
             bool light = Model.Opacity > 45 && tint.R * 0.299 + tint.G * 0.587 + tint.B * 0.114 > 150;
@@ -401,7 +445,7 @@ namespace PicketFence
                 if (list) f.FormatFlags |= StringFormatFlags.NoWrap;
                 f.FormatFlags |= StringFormatFlags.LineLimit;
 
-                if (items.Count == 0)
+                if (items.Count == 0 && !Loose)
                 {
                     f.Alignment = f.LineAlignment = StringAlignment.Center;
                     using (Brush dim = new SolidBrush(Color.FromArgb(150, ink)))
@@ -438,7 +482,7 @@ namespace PicketFence
                 }
             }
 
-            if (dropAt >= 0 && !Model.IsPortal && Model.Sort == SortMode.Manual && items.Count > 0)
+            if (dropAt >= 0 && !Loose && !Model.IsPortal && Model.Sort == SortMode.Manual && items.Count > 0)
                 using (Pen p = new Pen(Theme.Accent, S(2)))
                 {
                     Rectangle c = CellRect(Math.Min(dropAt, items.Count - 1));
@@ -633,6 +677,7 @@ namespace PicketFence
             {
                 int hit = HitItem(e.Location);
                 if (hit >= 0) ItemMenu(hit, Cursor.Position);
+                else if (Loose) DesktopHost.BackgroundMenu(Cursor.Position);
                 else mgr.ShowFenceMenu(this, Cursor.Position);
             }
         }
@@ -684,6 +729,7 @@ namespace PicketFence
 
         protected override bool ProcessCmdKey(ref Message msg, Keys k)
         {
+            if (Loose && (k == Keys.Left || k == Keys.Right || k == Keys.Up || k == Keys.Down)) return StepLoose(k);
             int cols = Columns;
             switch (k)
             {
@@ -694,7 +740,7 @@ namespace PicketFence
                 case Keys.Home: return Step(-items.Count);
                 case Keys.End: return Step(items.Count);
                 case Keys.Enter: foreach (ShellItem i in Selection()) Shell.Open(i.Path); mgr.EndPeek(); return true;
-                case Keys.F2: if (focus >= 0 && selected.Count > 0) BeginRename(focus); else RenameTitle(); return true;
+                case Keys.F2: if (focus >= 0 && selected.Count > 0) BeginRename(focus); else if (!Loose) RenameTitle(); return true;
                 case Keys.F5: mgr.Sync(); return true;
                 case Keys.Escape: ClearSelection(); mgr.EndPeek(); return true;
                 case Keys.Delete:
@@ -718,6 +764,24 @@ namespace PicketFence
             typedAt = now;
             for (int i = 0; i < items.Count; i++)
                 if (items[i].Name.StartsWith(typed, StringComparison.CurrentCultureIgnoreCase)) { SelectOnly(i); return; }
+        }
+
+        bool StepLoose(Keys k)
+        {
+            if (items.Count == 0) return true;
+            if (focus < 0) { SelectOnly(0); return true; }
+            Point a = CellRect(focus).Location;
+            int best = -1; long score = long.MaxValue;
+            for (int i = 0; i < items.Count; i++)
+            {
+                long dx = CellRect(i).X - a.X, dy = CellRect(i).Y - a.Y;
+                long along = k == Keys.Left ? -dx : k == Keys.Right ? dx : k == Keys.Up ? -dy : dy;
+                if (along <= 0) continue;
+                long across = k == Keys.Left || k == Keys.Right ? dy : dx, d = along + 3 * Math.Abs(across);
+                if (d < score) { score = d; best = i; }
+            }
+            if (best >= 0) SelectOnly(best);
+            return true;
         }
 
         bool Step(int by)
@@ -879,8 +943,30 @@ namespace PicketFence
                 else Shell.Move(Handle, files, onto.Path);
                 mgr.SyncSoon();
             }
+            else if (Loose && (files != null || IsReorder(e)))
+            {
+                SetSpots(new Point(e.X, e.Y), files);
+                if (IsReorder(e)) mgr.Reassign(mgr.DragItems, this, -1);
+                else mgr.Import(this, files, fx == DragDropEffects.Copy, -1);
+            }
             else if (IsReorder(e)) mgr.Reassign(mgr.DragItems, this, IndexInModel(index));
             else if (files != null) mgr.Import(this, files, fx == DragDropEffects.Copy, IndexInModel(index));
+        }
+
+        // Dragging loose icons keeps their arrangement; anything else lines up down from the pointer.
+        void SetSpots(Point at, string[] files)
+        {
+            if (mgr.DragSource == this)
+            {
+                foreach (ShellItem s in mgr.DragItems)
+                    for (int i = 0; i < items.Count; i++)
+                        if (items[i].Path == s.Path) Model.SetSpot(s.Path, new Point(cells[i].X + at.X - downAt.X, cells[i].Y + at.Y - downAt.Y));
+                return;
+            }
+            List<string> paths = new List<string>();
+            if (mgr.DragItems != null && !mgr.DragSource.Model.IsPortal) foreach (ShellItem s in mgr.DragItems) paths.Add(s.Path);
+            else foreach (string f in files) paths.Add(Shell.IsOnDesktop(f) ? f : Path.Combine(Shell.UserDesktop, Path.GetFileName(f)));
+            for (int i = 0; i < paths.Count; i++) Model.SetSpot(paths[i], new Point(at.X - Cell.Width / 2, at.Y - Cell.Height / 3 + i * Cell.Height));
         }
 
         // Model lists remember items that are currently missing, so positions on screen need translating.

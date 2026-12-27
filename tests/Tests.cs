@@ -58,6 +58,13 @@ namespace PicketFence
             Rectangle c = Geometry.FindSpace(new Size(300, 300), new Rectangle[] { a, b }, screen, 10);
             Is(false, a.IntersectsWith(b) || a.IntersectsWith(c) || b.IntersectsWith(c), "found spaces do not overlap");
             Is(true, screen.Contains(a) && screen.Contains(b) && screen.Contains(c), "found spaces are on screen");
+            Size cell = new Size(100, 100);
+            Rectangle[] p = Geometry.PlaceIcons(new Point?[] { new Point(310, 290), new Point(305, 305), null, new Point(9000, 0) }, cell, scr, new Rectangle[] { new Rectangle(0, 0, 150, 800) });
+            Is(new Rectangle(300, 300, 100, 100), p[0], "loose icon snaps to the nearest cell");
+            Is(false, p[0] == p[1], "loose icons never stack");
+            Is(new Rectangle(200, 0, 100, 100), p[2], "new icons keep clear of fences");
+            Is(new Rectangle(900, 0, 100, 100), p[3], "icons from a missing monitor come back into view");
+            Is(3, Geometry.PlaceIcons(new Point?[3], new Size(900, 700), scr, none).Length, "survives more icons than room");
         }
 
         static void AssignTests()
@@ -76,6 +83,8 @@ namespace PicketFence
             Is("d,z,a", string.Join(",", f.Items.ToArray()), "rename keeps its place");
             c.Rename("a", "A");
             Is(3, f.Items.Count, "case-only rename loses nothing");
+            f.SetSpot("z", new Point(5, 6)); c.Rename("z", "y");
+            Is(5, f.FindSpot("Y").X, "rename keeps an icon's spot");
         }
 
         static void StoreTests()
@@ -87,13 +96,14 @@ namespace PicketFence
                 Config c = s.Load();
                 Is(true, s.IsNew, "first run");
                 Is(true, c.Inbox != null, "always an inbox");
-                Fence f = new Fence(); f.Title = "Ünïcode & <tags>"; f.Rule = "@apps"; f.Items.Add(@"C:\x\y.lnk"); f.Bounds = new Rectangle(-900, 5, 300, 200); f.Remember("s1");
+                Fence f = new Fence(); f.Title = "Ünïcode & <tags>"; f.Rule = "@apps"; f.Items.Add(@"C:\x\y.lnk"); f.Bounds = new Rectangle(-900, 5, 300, 200); f.Remember("s1"); f.SetSpot("q", new Point(-7, 8));
                 c.Fences.Add(f);
                 s.Save(c); s.Save(c);
                 Config r = s.Load();
                 Is(false, s.IsNew, "second run");
                 Is("Ünïcode & <tags>", r.Fences[1].Title, "title survives");
                 Is(-900, r.Fences[1].FindPlacement("s1").X, "placement survives");
+                Is(-7, r.Fences[1].FindSpot("q").X, "spots survive");
                 Is(@"C:\x\y.lnk", r.Fences[1].Items[0], "items survive");
                 File.WriteAllText(s.ConfigPath, "<Config><Fen");
                 Is(2, s.Load().Fences.Count, "falls back to the backup when damaged");
@@ -101,6 +111,7 @@ namespace PicketFence
                 s.Snapshot(c, "a/b:c"); s.Snapshot(c, "a/b:c");
                 Is(2, s.Snapshots().Length, "snapshots never overwrite");
                 Config v1 = new Config(); v1.Version = 1; v1.Frosted = true; v1.Fences.Add(new Fence()); v1.Fences[0].Opacity = 62; v1.Normalise();
+                Is(true, v1.Upgraded, "older layouts are flagged");
                 Is(false, v1.Frosted, "1.0 layouts become see-through");
                 Is(25, v1.Fences[0].Opacity, "1.0 default tint is lightened");
                 v1.Frosted = true; v1.Normalise();

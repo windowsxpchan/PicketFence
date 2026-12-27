@@ -148,6 +148,46 @@ namespace PicketFence
             return r;
         }
 
+        /// <summary>
+        /// Lays loose icons on each screen's grid. Icons with a spot take the nearest free cell to it, earlier ones first;
+        /// the rest fill free columns from the top left, keeping clear of the areas to avoid.
+        /// </summary>
+        public static Rectangle[] PlaceIcons(Point?[] spots, Size cell, IList<Rectangle> areas, IList<Rectangle> avoid)
+        {
+            List<Rectangle> free = new List<Rectangle>();
+            foreach (Rectangle a in areas)
+            {
+                // Spread the leftover space between cells so the grid reaches both edges, as Explorer's does.
+                int cols = a.Width / cell.Width, rows = a.Height / cell.Height;
+                for (int x = 0; x < cols; x++)
+                    for (int y = 0; y < rows; y++)
+                        free.Add(new Rectangle(a.Left + (cols > 1 ? x * (a.Width - cell.Width) / (cols - 1) : 0), a.Top + (rows > 1 ? y * (a.Height - cell.Height) / (rows - 1) : 0), cell.Width, cell.Height));
+            }
+            Rectangle[] result = new Rectangle[spots.Length];
+            for (int pass = 0; pass < 2; pass++)
+                for (int i = 0; i < spots.Length; i++)
+                {
+                    if (spots[i].HasValue != (pass == 0)) continue;
+                    int best = -1; long dist = long.MaxValue;
+                    for (int k = 0; k < free.Count; k++)
+                    {
+                        if (pass == 0)
+                        {
+                            long dx = free[k].X - spots[i].Value.X, dy = free[k].Y - spots[i].Value.Y, d = dx * dx + dy * dy;
+                            if (d < dist) { dist = d; best = k; }
+                            continue;
+                        }
+                        if (best < 0) best = k; // better under a fence than nowhere
+                        bool clear = true;
+                        foreach (Rectangle r in avoid) if (r.IntersectsWith(free[k])) { clear = false; break; }
+                        if (clear) { best = k; break; }
+                    }
+                    if (best >= 0) { result[i] = free[best]; free.RemoveAt(best); }
+                    else result[i] = new Rectangle(areas.Count > 0 ? areas[0].Location : Point.Empty, cell); // more icons than room
+                }
+            return result;
+        }
+
         /// <summary>First gap, scanning down then right, that fits the size without touching anything taken.</summary>
         public static Rectangle FindSpace(Size size, IList<Rectangle> taken, Rectangle area, int gap)
         {

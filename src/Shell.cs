@@ -470,6 +470,50 @@ namespace PicketFence
             if (Native.IsWindowVisible(lv) != show) Native.ShowWindow(lv, show ? Native.SW_SHOWNA : Native.SW_HIDE);
         }
 
+        /// <summary>Explorer's own icon positions in screen pixels, keyed by path. Empty if it won't say.</summary>
+        public static Dictionary<string, Point> IconPositions()
+        {
+            Dictionary<string, Point> map = new Dictionary<string, Point>(StringComparer.OrdinalIgnoreCase);
+            if (Shell.DesktopOverride != null) return map;
+            try
+            {
+                IShellWindows windows = (IShellWindows)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39")));
+                object loc = 0, root = null, browser, view, folder; int hwnd;
+                object desktop = windows.FindWindowSW(ref loc, ref root, 8, out hwnd, 1); // SWC_DESKTOP, SWFO_NEEDDISPATCH
+                if (desktop == null) return map;
+                ((IOleServiceProvider)desktop).QueryService(new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837"), typeof(IShellBrowser).GUID, out browser);
+                ((IShellBrowser)browser).QueryActiveShellView(out view);
+                IFolderView fv = (IFolderView)view;
+                fv.GetFolder(typeof(IShellFolder).GUID, out folder);
+                int n;
+                fv.ItemCount(2, out n);
+                Point origin = SystemInformation.VirtualScreen.Location;
+                for (int i = 0; i < n; i++)
+                {
+                    IntPtr pidl; Native.POINT p; object item; string name;
+                    fv.Item(i, out pidl);
+                    try
+                    {
+                        fv.GetItemPosition(pidl, out p);
+                        Native.SHCreateItemWithParent(IntPtr.Zero, (IShellFolder)folder, pidl, typeof(IShellItem).GUID, out item);
+                        if (((IShellItem)item).GetDisplayName(0x80028000, out name) == 0 && name != null) map[name] = new Point(p.X + origin.X, p.Y + origin.Y);
+                    }
+                    finally { Marshal.FreeCoTaskMem(pidl); }
+                }
+            }
+            catch (Exception ex) { Log.Write("Could not read Explorer's icon positions", ex); }
+            return map;
+        }
+
+        /// <summary>Opens Explorer's own right-click menu for the empty desktop.</summary>
+        public static void BackgroundMenu(Point at)
+        {
+            IntPtr host = Host(), view = Native.FindWindowEx(host, IntPtr.Zero, "SHELLDLL_DefView", null);
+            if (view == IntPtr.Zero) return;
+            Native.SetForegroundWindow(host);
+            Native.PostMessage(view, 0x7B, view, new IntPtr((at.Y << 16) | (at.X & 0xFFFF))); // WM_CONTEXTMENU
+        }
+
         /// <summary>True when the point is bare desktop, not an icon, fence or window.</summary>
         public static bool IsBareDesktop(Point p)
         {

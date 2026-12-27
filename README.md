@@ -7,15 +7,15 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-4353E0" alt="MIT licence"></a>
 </p>
 
-PicketFence sorts your desktop icons into neat, see-through panels you can move, resize, colour and roll up. **It never moves your files to do it.** Exit the app and your desktop is back the way it was.
+PicketFence adds neat, see-through panels to your desktop that you can move, resize, colour and roll up. Drop icons into a fence, or leave them loose wherever you like. **Sorting icons never moves your files,** and when you exit, your normal desktop comes back.
 
 ## Get started
 
 1. Download the zip from the [latest release](https://github.com/windowsxpchan/PicketFence/releases/latest) and unzip it anywhere.
 2. Run `PicketFence.exe`. Keep `PicketFence.exe.config` next to it.
-3. Say **Yes** to sort your icons by type, or **No** to arrange them yourself.
+3. Your icons stay where they are. Say **Yes** to sort them into fences by type, or **No** to do it yourself.
 
-There's no installer, no account and nothing else to download. The app isn't code-signed, so Windows may show a SmartScreen warning on first run.
+PicketFence starts with Windows from then on. To stop that, untick **Start with Windows** in Settings. There's no installer, no account and nothing else to download. The app isn't code-signed, so Windows may show a SmartScreen warning on first run.
 
 <p align="center"><img src="assets/screenshot.png" alt="A demo desktop with fences for apps, pictures, documents and folders, a live folder list and a rolled-up fence" width="100%"></p>
 
@@ -24,8 +24,9 @@ There's no installer, no account and nothing else to download. The app isn't cod
 | | |
 |---|---|
 | 🪵 **Fences** | Draw one anywhere. Drag, resize and snap them together, with an optional picket trim. |
+| 🖱️ **Loose icons** | Keep any icon on the open desktop, just like normal. Drag icons in and out of fences freely. |
 | 📂 **Folder portals** | Show any folder live on the desktop, as icons or a list. |
-| 🧹 **Tidy my desktop** | One click files loose icons into Apps, Folders, Documents, Pictures, Media and Archives. |
+| 🧹 **Tidy my desktop** | One click sorts loose icons into Apps, Folders, Documents, Pictures, Media and Archives. |
 | 🧲 **Rules** | New files go to the right fence by themselves. |
 | 📜 **Roll up** | Double-click a title to shrink a fence to its title bar. Hover to look inside. |
 | 👻 **Quick hide** | Double-click the empty desktop to clear everything. Do it again to bring it back. |
@@ -33,7 +34,7 @@ There's no installer, no account and nothing else to download. The app isn't cod
 | 🪟 **Truly see-through** | Your real desktop shows behind every fence. Set the tint from solid to none, or turn on frosted glass. |
 | 📸 **Snapshots** | Save a layout and restore it later. Positions are also remembered per monitor setup. |
 
-Right-clicking an icon opens the normal Windows menu, and thumbnails, drag and drop, copy and paste, renaming and the Recycle Bin all work too.
+Right-clicking an icon or the empty desktop opens the normal Windows menu, and thumbnails, drag and drop, copy and paste, renaming and the Recycle Bin all work too.
 
 ## Rules
 
@@ -45,14 +46,14 @@ Open **Fence options** from a fence's menu and describe what belongs there, sepa
 | `*.pdf; invoice*` | PDFs, and anything starting with "invoice" |
 | `@documents; !draft*` | Documents, except drafts |
 
-Groups: `@apps` `@folders` `@documents` `@images` `@media` `@archives` `@code`. The first matching fence wins; anything unmatched lands in the catch-all fence.
+Groups: `@apps` `@folders` `@documents` `@images` `@media` `@archives` `@code`. The first matching fence wins; anything unmatched stays loose on the desktop.
 
 ## Shortcuts
 
 | Keys | Action |
 |---|---|
 | Ctrl+Alt+Space | Bring fences to the front, or send them back |
-| Ctrl + scroll | Change icon size |
+| Ctrl + scroll | Change icon size, in a fence or on the desktop |
 | F2 | Rename the selected item, or the fence if nothing is selected |
 | Alt while dragging a fence | Skip snapping |
 | Start typing | Jump to an item |
@@ -61,13 +62,16 @@ Groups: `@apps` `@folders` `@documents` `@images` `@media` `@archives` `@code`. 
 
 - **Dragging in files from elsewhere** works like the normal desktop: they move from the same drive and copy from another. Hold Ctrl to copy or Shift to move.
 - **Icons missing after a crash?** Run `PicketFence.exe --restore`.
+- **View and Sort by** in the desktop's right-click menu only affect Explorer's own icons. Use **Line up loose icons** in the PicketFence menu instead.
+- **Moving the app?** Move the exe and its config file together, then run it once so it can update its startup entry.
+- **Uninstalling:** untick **Start with Windows**, exit, then delete the files.
 - **Your layout** is stored in `%APPDATA%\PicketFence`. For a portable copy, put an empty `portable.txt` beside the exe.
 - **Mixed display scaling:** fences use the main monitor's scaling, so they can look slightly soft on a monitor with a different one.
 - **Privacy:** the app makes no network connections.
 
 ### Compatibility
 
-It runs on .NET 3.5, which is part of Windows 7, or on .NET 4.x, which is part of Windows 8 and later. Version 1.1 was tested on Windows 11 under both runtimes. It uses only features available since Windows 7, but hasn't yet been run on a real Windows 7, 8 or 10 PC. [Reports are welcome](https://github.com/windowsxpchan/PicketFence/issues).
+It runs on .NET 3.5, which is part of Windows 7, or on .NET 4.x, which is part of Windows 8 and later. Version 1.2 was tested on Windows 11 under both runtimes. It uses only features available since Windows 7, but hasn't yet been run on a real Windows 7, 8 or 10 PC. [Reports are welcome](https://github.com/windowsxpchan/PicketFence/issues).
 
 ## Build it
 

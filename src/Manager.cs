@@ -34,7 +34,7 @@ namespace PicketFence
         long recycled = -1;
         string screens;
 
-        public Manager(Store store, bool demo)
+        public Manager(Store store, bool demo, bool autostart)
         {
             Store = store; this.demo = demo;
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) Dpi = g.DpiX / 96f;
@@ -44,7 +44,9 @@ namespace PicketFence
             Icons.Ready += delegate(string path) { foreach (FenceWindow w in windows.Values) if (w.Contains(path)) w.RequestRender(); };
             Config = store.Load();
             screens = ScreenKey();
-            if (store.IsNew) FirstPlacement();
+            Config.Inbox.Bounds = SystemInformation.VirtualScreen;
+            if (autostart) SettingsForm.PrepareAutostart(store.IsNew || Config.Upgraded);
+            if (Config.Upgraded) SaveSoon();
             sink = new Sink(this);
 
             syncTimer.Interval = 250; syncTimer.Tick += delegate { syncTimer.Stop(); Sync(); };
@@ -68,7 +70,9 @@ namespace PicketFence
         {
             foreach (FenceWindow w in windows.Values) w.Dispose();
             windows.Clear();
-            foreach (Fence f in Config.Fences) AddWindow(f);
+            // The open desktop comes first: it owns the fences, which keeps them above it.
+            if (Config.HideNativeIcons) AddWindow(Config.Inbox);
+            foreach (Fence f in Config.Fences) if (!f.Inbox) AddWindow(f);
             Sync();
         }
 
@@ -80,17 +84,25 @@ namespace PicketFence
             return w;
         }
 
+        FenceWindow LooseWindow { get { FenceWindow w; return windows.TryGetValue(Config.Inbox.Id, out w) ? w : null; } }
+
+        public IntPtr OwnerFor(FenceWindow w)
+        {
+            FenceWindow l = LooseWindow;
+            return w.Loose || l == null || !l.IsHandleCreated ? Host : l.Handle;
+        }
+
         public IList<Rectangle> OtherBounds(FenceWindow me)
         {
             List<Rectangle> l = new List<Rectangle>();
-            foreach (FenceWindow w in windows.Values) if (w != me && w.Visible) l.Add(w.VisibleBounds);
+            foreach (FenceWindow w in windows.Values) if (w != me && !w.Loose && w.Visible) l.Add(w.VisibleBounds);
             return l;
         }
 
         public IList<Rectangle> WorkAreas()
         {
             List<Rectangle> l = new List<Rectangle>();
-            foreach (Screen s in Screen.AllScreens) l.Add(s.WorkingArea);
+            foreach (Screen s in Screen.AllScreens) if (s.Primary) l.Insert(0, s.WorkingArea); else l.Add(s.WorkingArea);
             return l;
         }
 
@@ -113,6 +125,7 @@ namespace PicketFence
         {
             foreach (Fence f in Config.Fences)
             {
+                if (f.Inbox) { f.Bounds = SystemInformation.VirtualScreen; continue; }
                 Placement p = f.FindPlacement(screens);
                 f.Bounds = p != null ? new Rectangle(p.X, p.Y, p.W, p.H) : Geometry.Clamp(f.Bounds, WorkAreas());
             }
@@ -274,13 +287,6 @@ namespace PicketFence
 
         int S(float v) { return (int)(v * Dpi); }
 
-        void FirstPlacement()
-        {
-            Rectangle a = Screen.PrimaryScreen.WorkingArea;
-            Fence f = Config.Inbox;
-            f.Bounds = new Rectangle(a.Left + S(16), a.Top + S(16), Math.Min(S(520), a.Width / 2), a.Height - S(32));
-        }
-
         Fence Create(string title, Rectangle at)
         {
             Fence f = new Fence();
@@ -319,7 +325,7 @@ namespace PicketFence
         {
             Fence f = w.Model;
             string q = f.IsPortal ? "Remove the \"" + f.Title + "\" portal? The folder and its files stay where they are."
-                : "Remove \"" + f.Title + "\"? Its " + w.Items.Count + " item(s) move to \"" + Config.Inbox.Title + "\". No files are deleted.";
+                : "Remove \"" + f.Title + "\"? Its " + w.Items.Count + " item(s) go back to the open desktop. No files are deleted.";
             if (MessageBox.Show(q, "PicketFence", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             Config.Fences.Remove(f);
             windows.Remove(f.Id);
@@ -334,7 +340,7 @@ namespace PicketFence
             { "Apps", "@apps" }, { "Folders", "@folders" }, { "Documents", "@documents" }, { "Pictures", "@images" }, { "Media", "@media" }, { "Archives", "@archives" }
         };
 
-        /// <summary>Sorts whatever is loose in the catch-all fence; anything already filed is left alone.</summary>
+        /// <summary>Sorts whatever is loose on the desktop into fences by type; anything already filed is left alone.</summary>
         public void Tidy()
         {
             Store.Snapshot(Config, "Before tidy " + DateTime.Now.ToString("yyyy-MM-dd HH.mm"));
@@ -343,27 +349,23 @@ namespace PicketFence
             List<ShellItem> loose = new List<ShellItem>();
             foreach (ShellItem i in Shell.Desktop()) { Fence o = Config.OwnerOf(i.Path); if ((o == null || o.Inbox) && !i.IsVirtual) loose.Add(i); }
             Shell.Sort(loose, NameOrder());
-            int left = 0;
             foreach (ShellItem i in loose)
             {
                 Fence f = RuleFor(i);
                 if (f != null) { Config.Assign(i.Path, f, -1); continue; }
-                bool placed = false;
-                for (int c = 0; c < categories.GetLength(0) && !placed; c++)
+                for (int c = 0; c < categories.GetLength(0); c++)
                 {
                     if (!Rules.Matches(categories[c, 1], i.FileName, i.IsFolder)) continue;
                     if (!found.ContainsKey(categories[c, 0])) found[categories[c, 0]] = new List<ShellItem>();
-                    found[categories[c, 0]].Add(i); placed = true;
+                    found[categories[c, 0]].Add(i);
+                    break;
                 }
-                if (!placed) left++;
             }
 
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
             int gap = S(12), cellW = Math.Max(78, Config.DefaultIconSize + 26), cellH = Config.DefaultIconSize + 52;
             List<Rectangle> taken = new List<Rectangle>();
-            Fence inbox = Config.Inbox;
-            bool untouched = inbox.Placements.Count == 0;
-            foreach (Fence f in Config.Fences) if (!(f.Inbox && untouched)) taken.Add(windows[f.Id].VisibleBounds);
+            foreach (Fence f in Config.Fences) if (!f.Inbox) taken.Add(windows[f.Id].VisibleBounds);
             for (int c = 0; c < categories.GetLength(0); c++)
             {
                 List<ShellItem> l;
@@ -375,13 +377,23 @@ namespace PicketFence
                 foreach (ShellItem i in l) Config.Assign(i.Path, f, -1);
                 Add(f);
             }
-            if (untouched)
-            {
-                inbox.Bounds = Geometry.FindSpace(SizeFor(left + 2, cellW, cellH), taken, area, gap);
-                inbox.Remember(screens);
-                windows[inbox.Id].ModelChanged();
-            }
-            foreach (ShellItem i in loose) if (Config.OwnerOf(i.Path) == null) inbox.Items.Add(i.Path);
+            // Icons left loose may now be underneath a new fence, so let those find a clear cell.
+            List<Rectangle> covered = new List<Rectangle>(OtherBounds(LooseWindow));
+            Config.Inbox.Spots.RemoveAll(delegate(Spot s) { return covered.Exists(delegate(Rectangle r) { return r.IntersectsWith(new Rectangle(s.X, s.Y, S(cellW), S(cellH))); }); });
+            Sync(); SaveSoon();
+        }
+
+        /// <summary>Stacks the loose icons neatly from the top left, by name.</summary>
+        void LineUp()
+        {
+            List<ShellItem> loose = new List<ShellItem>();
+            foreach (ShellItem i in Shell.Desktop()) if (Config.Inbox.IndexOf(i.Path) >= 0) loose.Add(i);
+            Shell.Sort(loose, NameOrder());
+            FenceWindow w = LooseWindow;
+            if (w == null) return;
+            Point?[] none = new Point?[loose.Count];
+            Rectangle[] at = Geometry.PlaceIcons(none, w.CellSize, WorkAreas(), OtherBounds(w));
+            for (int i = 0; i < loose.Count; i++) Config.Inbox.SetSpot(loose[i].Path, at[i].Location);
             Sync(); SaveSoon();
         }
 
@@ -397,8 +409,8 @@ namespace PicketFence
         {
             if (Config.Fences.Count > 1) return;
             DialogResult r = MessageBox.Show(
-                "Your desktop icons now live inside a fence.\n\nSort them into fences by type now? Your files stay exactly where they are: only how they're shown changes.\n\n" +
-                "You can do this later from the PicketFence icon by the clock.", "Welcome to PicketFence", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                "Your icons stay where they are, and you can drag any of them into a fence.\n\nWould you like PicketFence to sort them into fences by type now? No files are moved.\n\n" +
+                "PicketFence will start with Windows. You can change that, and add fences, from its icon by the clock.", "Welcome to PicketFence", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (r == DialogResult.Yes) Tidy();
             else SaveNow();
         }
@@ -442,6 +454,7 @@ namespace PicketFence
 
         public void ApplySettings()
         {
+            if (Config.HideNativeIcons != (LooseWindow != null)) Rebuild();
             KeepIconsHidden();
             sink.SetHotkey(Config.PeekHotkey && !demo);
         }
@@ -471,7 +484,8 @@ namespace PicketFence
         {
             m.Add(Item("New fence…", delegate { DrawNew(null); }));
             m.Add(Item("New folder portal…", delegate { NewPortal(); }));
-            m.Add(Item("Tidy my desktop", delegate { Tidy(); }));
+            m.Add(Item("Tidy my desktop into fences", delegate { Tidy(); }));
+            m.Add(Item("Line up loose icons", delegate { LineUp(); }));
             m.Add(new ToolStripSeparator());
             if (isTray)
             {
@@ -531,8 +545,6 @@ namespace PicketFence
                 using (FenceDialog d = new FenceDialog(f)) if (d.ShowDialog() == DialogResult.OK) { w.ModelChanged(); SaveSoon(); if (d.ApplyRule) ApplyRule(f); Sync(); }
             }));
             ToolStripMenuItem rm = Item("Remove fence", delegate { Remove(w); });
-            rm.Enabled = !f.Inbox;
-            if (f.Inbox) rm.ToolTipText = "This fence catches new desktop items, so it can't be removed.";
             m.Items.Add(rm);
             m.Items.Add(new ToolStripSeparator());
             FillGlobal(m.Items, false);
@@ -651,7 +663,8 @@ namespace PicketFence
                 if ((buttons & 1) == 0 || !m.Config.DoubleClickHides || m.demo) return;
                 int now = Environment.TickCount;
                 Size d = SystemInformation.DoubleClickSize;
-                bool bare = DesktopHost.IsBareDesktop(p);
+                FenceWindow under = Control.FromHandle(Native.WindowFromPoint(new Native.POINT(p.X, p.Y))) as FenceWindow;
+                bool bare = under != null ? under.IsBare(p) : DesktopHost.IsBareDesktop(p);
                 if (bare && lastBare && unchecked(now - lastClick) <= SystemInformation.DoubleClickTime &&
                     Math.Abs(p.X - lastAt.X) <= d.Width && Math.Abs(p.Y - lastAt.Y) <= d.Height)
                 {
@@ -666,7 +679,8 @@ namespace PicketFence
         bool OutsideFences(Point p)
         {
             Control c = Control.FromHandle(Native.WindowFromPoint(new Native.POINT(p.X, p.Y)));
-            return c == null;
+            FenceWindow w = c as FenceWindow;
+            return c == null || (w != null && w.Loose);
         }
     }
 }
