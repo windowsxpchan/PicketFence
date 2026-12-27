@@ -226,7 +226,7 @@ namespace PicketFence
 
         protected static TrackBar Slider(int value)
         {
-            TrackBar t = new TrackBar(); t.Minimum = 5; t.Maximum = 100; t.TickStyle = TickStyle.None; t.AutoSize = false; t.Width = 220; t.Height = 28; t.Value = Math.Max(5, Math.Min(100, value));
+            TrackBar t = new TrackBar(); t.Minimum = 0; t.Maximum = 100; t.TickStyle = TickStyle.None; t.AutoSize = false; t.Width = 220; t.Height = 28; t.Value = Math.Max(0, Math.Min(100, value));
             return t;
         }
     }
@@ -281,7 +281,7 @@ namespace PicketFence
             Bind(Tick("Lock layout", m.Config.Locked), delegate(bool v) { m.Config.Locked = v; });
 
             Heading("Look");
-            Bind(Tick("Frosted glass", m.Config.Frosted), delegate(bool v) { m.Config.Frosted = v; });
+            Bind(Tick("Frosted glass (blur the wallpaper behind fences)", m.Config.Frosted), delegate(bool v) { m.Config.Frosted = v; });
             Row("Colour", ColourButton(m.Config.DefaultColor, delegate(string c) { m.Config.DefaultColor = c; m.SaveSoon(); }));
             TrackBar op = Row("Tint strength", Slider(m.Config.DefaultOpacity));
             op.ValueChanged += delegate { m.Config.DefaultOpacity = op.Value; m.SaveSoon(); };

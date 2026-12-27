@@ -27,7 +27,7 @@ namespace PicketFence
         [XmlAttribute] public int X, Y, W = 340, H = 240;
         [XmlAttribute] public bool RolledUp, KeepVisible, Pickets, Descending;
         [XmlAttribute] public string Color = "#1E2A38";
-        [XmlAttribute] public int Opacity = 62;
+        [XmlAttribute] public int Opacity = 25;
         [XmlAttribute] public int IconSize = 48;
         [XmlAttribute] public ViewMode View;
         [XmlAttribute] public SortMode Sort;
@@ -65,16 +65,16 @@ namespace PicketFence
 
     public class Config
     {
-        [XmlAttribute] public int Version = 1;
+        [XmlAttribute] public int Version = 2;
         public bool HideNativeIcons = true;
         public bool DoubleClickHides = true;
         public bool PeekHotkey = true;
         public bool Snap = true;
         public bool Locked = false;
-        public bool Frosted = true;
+        public bool Frosted = false;
         public bool HoverExpand = true;
         public string DefaultColor = "#1E2A38";
-        public int DefaultOpacity = 62;
+        public int DefaultOpacity = 25;
         public int DefaultIconSize = 48;
         public List<Fence> Fences = new List<Fence>();
 
@@ -117,6 +117,13 @@ namespace PicketFence
         /// <summary>Repairs hand-edited or older files: one inbox, sane sizes, no nulls.</summary>
         public void Normalise()
         {
+            if (Version < 2)
+            {
+                // 1.0 painted a blurred wallpaper behind fences by default; later versions are see-through.
+                Version = 2; Frosted = false;
+                if (DefaultOpacity == 62) DefaultOpacity = 25;
+                foreach (Fence f in Fences) if (f != null && f.Opacity == 62) f.Opacity = 25;
+            }
             Fence inbox = null;
             Dictionary<string, bool> ids = new Dictionary<string, bool>();
             Fences.RemoveAll(delegate(Fence f) { return f == null; });
@@ -129,7 +136,7 @@ namespace PicketFence
                 if (f.Title == null) f.Title = "";
                 if (f.Rule == null) f.Rule = "";
                 f.W = Math.Max(120, f.W); f.H = Math.Max(80, f.H);
-                f.Opacity = Math.Max(5, Math.Min(100, f.Opacity));
+                f.Opacity = Math.Max(0, Math.Min(100, f.Opacity));
                 f.IconSize = Math.Max(16, Math.Min(256, f.IconSize));
                 if (f.IsPortal) f.Inbox = false;
                 if (f.Inbox) { if (inbox == null) inbox = f; else f.Inbox = false; }

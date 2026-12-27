@@ -30,7 +30,7 @@ There's no installer, no account and nothing else to download. The app isn't cod
 | 📜 **Roll up** | Double-click a title to shrink a fence to its title bar. Hover to look inside. |
 | 👻 **Quick hide** | Double-click the empty desktop to clear everything. Do it again to bring it back. |
 | 🔭 **Peek** | Ctrl+Alt+Space lifts the fences above your windows (Ctrl+Alt+F if that's taken). |
-| 🧊 **Frosted glass** | Drawn by PicketFence itself, so it looks the same on Windows 7 and 11. |
+| 🪟 **Truly see-through** | Your real desktop shows behind every fence. Set the tint from solid to none, or turn on frosted glass. |
 | 📸 **Snapshots** | Save a layout and restore it later. Positions are also remembered per monitor setup. |
 
 Right-clicking an icon opens the normal Windows menu, and thumbnails, drag and drop, copy and paste, renaming and the Recycle Bin all work too.
@@ -67,7 +67,7 @@ Groups: `@apps` `@folders` `@documents` `@images` `@media` `@archives` `@code`. 
 
 ### Compatibility
 
-It runs on .NET 3.5, which is part of Windows 7, or on .NET 4.x, which is part of Windows 8 and later. Version 1.0 was tested on Windows 11 under both runtimes. It uses only features available since Windows 7, but hasn't yet been run on a real Windows 7, 8 or 10 PC. [Reports are welcome](https://github.com/windowsxpchan/PicketFence/issues).
+It runs on .NET 3.5, which is part of Windows 7, or on .NET 4.x, which is part of Windows 8 and later. Version 1.1 was tested on Windows 11 under both runtimes. It uses only features available since Windows 7, but hasn't yet been run on a real Windows 7, 8 or 10 PC. [Reports are welcome](https://github.com/windowsxpchan/PicketFence/issues).
 
 ## Build it
 

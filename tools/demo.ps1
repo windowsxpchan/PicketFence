@@ -30,14 +30,14 @@ $g = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero); $dc = $g.GetHdc()
 $k = [Demo.Gdi]::GetDeviceCaps($dc, 118) / [Demo.Gdi]::GetDeviceCaps($dc, 8) * [Demo.Gdi]::GetDeviceCaps($dc, 88) / 96
 $g.ReleaseHdc($dc); $g.Dispose()
 function Fence($id, $title, $x, $y, $w, $h, $attrs) { "<Fence Id=`"$id`" Title=`"$title`" X=`"$([int]($x*$k))`" Y=`"$([int]($y*$k))`" W=`"$([int]($w*$k))`" H=`"$([int]($h*$k))`" $attrs />" }
-$xml = '<?xml version="1.0"?><Config Version="1"><Fences>' +
-    (Fence 'apps' 'Apps' 32 32 420 262 'Rule="@apps" Color="#1F4D3A" Opacity="58" Pickets="true" Sort="Name"') +
-    (Fence 'pics' 'Pictures' 470 32 420 200 'Rule="@images" Color="#4A2C5E" Opacity="50" IconSize="96" Sort="Name"') +
-    (Fence 'docs' 'Documents' 32 306 420 252 'Rule="@documents" Color="#1D4F73" Opacity="55" Sort="Name"') +
-    (Fence 'dirs' 'Folders' 470 244 420 156 'Rule="@folders" Color="#B9791F" Opacity="50" Pickets="true" Sort="Name"') +
-    (Fence 'proj' 'Projects (live folder)' 1090 32 300 330 "Folder=`"$portal`" View=`"List`" Color=`"#F2F4F1`" Opacity=`"72`"") +
-    (Fence 'roll' 'Rolled up' 1090 380 300 200 'RolledUp="true" Rule="@archives" Color="#7A2A2A" Opacity="62"') +
-    (Fence 'inbox' 'Everything else' 470 412 420 146 'Inbox="true" Color="#0E1116" Opacity="52"') + '</Fences></Config>'
+$xml = '<?xml version="1.0"?><Config Version="2"><Fences>' +
+    (Fence 'apps' 'Apps' 32 32 420 262 'Rule="@apps" Color="#1F4D3A" Opacity="28" Pickets="true" Sort="Name"') +
+    (Fence 'pics' 'Pictures' 470 32 420 200 'Rule="@images" Color="#4A2C5E" Opacity="28" IconSize="96" Sort="Name"') +
+    (Fence 'docs' 'Documents' 32 306 420 252 'Rule="@documents" Color="#1D4F73" Opacity="28" Sort="Name"') +
+    (Fence 'dirs' 'Folders' 470 244 420 156 'Rule="@folders" Color="#B9791F" Opacity="28" Pickets="true" Sort="Name"') +
+    (Fence 'proj' 'Projects (live folder)' 1090 32 300 330 "Folder=`"$portal`" View=`"List`" Color=`"#F2F4F1`" Opacity=`"22`"") +
+    (Fence 'roll' 'Rolled up' 1090 380 300 200 'RolledUp="true" Rule="@archives" Color="#7A2A2A" Opacity="28"') +
+    (Fence 'inbox' 'Everything else' 470 412 420 146 'Inbox="true" Color="#0E1116" Opacity="28"') + '</Fences></Config>'
 [IO.File]::WriteAllText("$tmp\data\layout.xml", $xml)
 $a = '--data', "`"$tmp\data`"", '--desktop', "`"$desk`"", '--wallpaper', "`"$tmp\wall.png`""
 if ($Live) { Start-Process "$root\bin\PicketFence.exe" -ArgumentList $a; return }

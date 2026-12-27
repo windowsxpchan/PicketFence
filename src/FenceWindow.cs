@@ -345,7 +345,7 @@ namespace PicketFence
                 using (Brush b = new SolidBrush(Color.FromArgb(Math.Max(3, Model.Opacity * 255 / 100), tint))) g.FillPath(b, shape);
                 Region old = g.Clip;
                 g.SetClip(shape);
-                using (Brush b = new SolidBrush(Color.FromArgb(light ? 26 : 38, light ? Color.White : Color.Black))) g.FillRectangle(b, 0, 0, w, HeadH);
+                using (Brush b = new SolidBrush(Color.FromArgb(light ? 26 : 12 + Model.Opacity * 26 / 100, light ? Color.White : Color.Black))) g.FillRectangle(b, 0, 0, w, HeadH);
                 g.Clip = old;
                 using (Pen p = new Pen(Color.FromArgb(dropAt >= 0 ? 190 : 58, dropAt >= 0 ? Theme.Accent : Color.White), dropAt >= 0 ? 2 : 1)) g.DrawPath(p, shape);
             }
@@ -364,6 +364,9 @@ namespace PicketFence
                 f.Alignment = StringAlignment.Center; f.LineAlignment = StringAlignment.Center; f.Trimming = StringTrimming.EllipsisCharacter;
                 string t = Model.Title;
                 if (Collapsed && items.Count > 0) t += "  ·  " + items.Count;
+                if (ink == Color.White)
+                    using (Brush shade = new SolidBrush(Color.FromArgb(175, 0, 0, 0)))
+                    { RectangleF s = r; s.Offset(Math.Max(1, dpi), Math.Max(1, dpi)); g.DrawString(t, titleFont, shade, s, f); }
                 g.DrawString(t, titleFont, b, r, f);
             }
             if (!hotTitle) return;
@@ -390,7 +393,7 @@ namespace PicketFence
             bool list = Model.View == ViewMode.List;
             using (StringFormat f = new StringFormat())
             using (Brush text = new SolidBrush(ink))
-            using (Brush shade = new SolidBrush(Color.FromArgb(light ? 0 : 130, 0, 0, 0)))
+            using (Brush shade = new SolidBrush(Color.FromArgb(light ? 0 : 175, 0, 0, 0)))
             {
                 f.Trimming = StringTrimming.EllipsisCharacter;
                 f.Alignment = list ? StringAlignment.Near : StringAlignment.Center;

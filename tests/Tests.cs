@@ -100,6 +100,11 @@ namespace PicketFence
                 Is(true, File.Exists(s.ConfigPath + ".broken"), "keeps the damaged file");
                 s.Snapshot(c, "a/b:c"); s.Snapshot(c, "a/b:c");
                 Is(2, s.Snapshots().Length, "snapshots never overwrite");
+                Config v1 = new Config(); v1.Version = 1; v1.Frosted = true; v1.Fences.Add(new Fence()); v1.Fences[0].Opacity = 62; v1.Normalise();
+                Is(false, v1.Frosted, "1.0 layouts become see-through");
+                Is(25, v1.Fences[0].Opacity, "1.0 default tint is lightened");
+                v1.Frosted = true; v1.Normalise();
+                Is(true, v1.Frosted, "choosing frosted glass afterwards sticks");
                 r.Fences[0].Inbox = r.Fences[1].Inbox = true; r.Normalise();
                 Is(true, r.Fences[0].Inbox && !r.Fences[1].Inbox, "only one inbox");
             }
