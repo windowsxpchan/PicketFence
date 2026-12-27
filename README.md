@@ -1,0 +1,84 @@
+<p align="center"><img src="assets/banner.png" alt="PicketFence: tidy fences for a messy Windows desktop" width="100%"></p>
+
+<p align="center">
+  <a href="https://github.com/windowsxpchan/PicketFence/releases/latest"><img src="https://img.shields.io/github/v/release/windowsxpchan/PicketFence?color=4353E0&label=download" alt="Latest release"></a>
+  <a href="https://github.com/windowsxpchan/PicketFence/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/windowsxpchan/PicketFence/build.yml?color=4353E0" alt="Build status"></a>
+  <img src="https://img.shields.io/badge/Windows-7%20to%2011-4353E0" alt="Windows 7 to 11">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-4353E0" alt="MIT licence"></a>
+</p>
+
+PicketFence sorts your desktop icons into neat, see-through panels you can move, resize, colour and roll up. **It never moves your files to do it.** Exit the app and your desktop is back the way it was.
+
+## Get started
+
+1. Download the zip from the [latest release](https://github.com/windowsxpchan/PicketFence/releases/latest) and unzip it anywhere.
+2. Run `PicketFence.exe`. Keep `PicketFence.exe.config` next to it.
+3. Say **Yes** to sort your icons by type, or **No** to arrange them yourself.
+
+There's no installer, no account and nothing else to download. The app isn't code-signed, so Windows may show a SmartScreen warning on first run.
+
+<p align="center"><img src="assets/screenshot.png" alt="A demo desktop with fences for apps, pictures, documents and folders, a live folder list and a rolled-up fence" width="100%"></p>
+
+## What it does
+
+| | |
+|---|---|
+| 🪵 **Fences** | Draw one anywhere. Drag, resize and snap them together, with an optional picket trim. |
+| 📂 **Folder portals** | Show any folder live on the desktop, as icons or a list. |
+| 🧹 **Tidy my desktop** | One click files loose icons into Apps, Folders, Documents, Pictures, Media and Archives. |
+| 🧲 **Rules** | New files go to the right fence by themselves. |
+| 📜 **Roll up** | Double-click a title to shrink a fence to its title bar. Hover to look inside. |
+| 👻 **Quick hide** | Double-click the empty desktop to clear everything. Do it again to bring it back. |
+| 🔭 **Peek** | Ctrl+Alt+Space lifts the fences above your windows (Ctrl+Alt+F if that's taken). |
+| 🧊 **Frosted glass** | Drawn by PicketFence itself, so it looks the same on Windows 7 and 11. |
+| 📸 **Snapshots** | Save a layout and restore it later. Positions are also remembered per monitor setup. |
+
+Right-clicking an icon opens the normal Windows menu, and thumbnails, drag and drop, copy and paste, renaming and the Recycle Bin all work too.
+
+## Rules
+
+Open **Fence options** from a fence's menu and describe what belongs there, separated by semicolons:
+
+| Rule | Collects |
+|---|---|
+| `@images` | Pictures of any common type |
+| `*.pdf; invoice*` | PDFs, and anything starting with "invoice" |
+| `@documents; !draft*` | Documents, except drafts |
+
+Groups: `@apps` `@folders` `@documents` `@images` `@media` `@archives` `@code`. The first matching fence wins; anything unmatched lands in the catch-all fence.
+
+## Shortcuts
+
+| Keys | Action |
+|---|---|
+| Ctrl+Alt+Space | Bring fences to the front, or send them back |
+| Ctrl + scroll | Change icon size |
+| F2 | Rename the selected item, or the fence if nothing is selected |
+| Alt while dragging a fence | Skip snapping |
+| Start typing | Jump to an item |
+
+## Good to know
+
+- **Dragging in files from elsewhere** works like the normal desktop: they move from the same drive and copy from another. Hold Ctrl to copy or Shift to move.
+- **Icons missing after a crash?** Run `PicketFence.exe --restore`.
+- **Your layout** is stored in `%APPDATA%\PicketFence`. For a portable copy, put an empty `portable.txt` beside the exe.
+- **Mixed display scaling:** fences use the main monitor's scaling, so they can look slightly soft on a monitor with a different one.
+- **Privacy:** the app makes no network connections.
+
+### Compatibility
+
+It runs on .NET 3.5, which is part of Windows 7, or on .NET 4.x, which is part of Windows 8 and later. Version 1.0 was tested on Windows 11 under both runtimes. It uses only features available since Windows 7, but hasn't yet been run on a real Windows 7, 8 or 10 PC. [Reports are welcome](https://github.com/windowsxpchan/PicketFence/issues).
+
+## Build it
+
+You don't need Visual Studio or an SDK: the script uses the compiler already in Windows.
+
+```powershell
+.\build.ps1 -Test
+```
+
+`tools\demo.ps1 -Live` opens the app on a pretend desktop, which is handy for trying changes safely. `tools\brand.ps1` redraws the logo, icon and banner.
+
+## Licence
+
+[MIT](LICENSE). PicketFence is an independent project with its own code and artwork. It isn't affiliated with or endorsed by Stardock, whose Fences® is a separate commercial product.

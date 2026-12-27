@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="PicketFence logo">
+  <rect width="256" height="256" rx="60" fill="#4353E0"/>
+  <path fill="#fff" d="M56 200V96l20-28 20 28v104zM108 200V96l20-28 20 28v104zM160 200V96l20-28 20 28v104z"/>
+  <path fill="#fff" d="M36 132h184v20H36z"/>
+</svg>

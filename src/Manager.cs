@@ -1,0 +1,672 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace PicketFence
+{
+    /// <summary>Owns the fences, keeps them in step with the desktop, and runs the tray icon.</summary>
+    internal sealed class Manager : ApplicationContext
+    {
+        public Config Config;
+        public readonly Store Store;
+        public readonly float Dpi;
+        public readonly Wallpaper Wallpaper = new Wallpaper();
+        public readonly IconCache Icons;
+        public IntPtr Host;
+        public bool Peeking, MenuOpen;
+        /// <summary>The shortcut that was actually available, or null.</summary>
+        public string HotkeyName;
+        public List<ShellItem> DragItems; public FenceWindow DragSource;
+
+        readonly bool demo;
+        readonly Dictionary<string, FenceWindow> windows = new Dictionary<string, FenceWindow>();
+        readonly List<FileSystemWatcher> watchers = new List<FileSystemWatcher>();
+        readonly Timer syncTimer = new Timer(), saveTimer = new Timer(), pulse = new Timer();
+        readonly NotifyIcon tray = new NotifyIcon();
+        readonly Control ui = new Control();
+        readonly Sink sink;
+        SettingsForm settings;
+        bool hidden, exiting, peekSettling;
+        long recycled = -1;
+        string screens;
+
+        public Manager(Store store, bool demo)
+        {
+            Store = store; this.demo = demo;
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) Dpi = g.DpiX / 96f;
+            ui.CreateControl();
+            IntPtr force = ui.Handle;
+            Icons = new IconCache(ui);
+            Icons.Ready += delegate(string path) { foreach (FenceWindow w in windows.Values) if (w.Contains(path)) w.RequestRender(); };
+            Config = store.Load();
+            screens = ScreenKey();
+            if (store.IsNew) FirstPlacement();
+            sink = new Sink(this);
+
+            syncTimer.Interval = 250; syncTimer.Tick += delegate { syncTimer.Stop(); Sync(); };
+            saveTimer.Interval = 800; saveTimer.Tick += delegate { SaveNow(); };
+            pulse.Interval = 1500; pulse.Tick += delegate { Pulse(); };
+
+            Wallpaper.Refresh();
+            Host = DesktopHost.Host();
+            Rebuild();
+            Watch();
+            ApplySettings();
+            BuildTray();
+            pulse.Start();
+            SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+            if (store.IsNew && !demo) ui.BeginInvoke(new MethodInvoker(Welcome));
+        }
+
+        // ---- windows -----------------------------------------------------------------------
+
+        void Rebuild()
+        {
+            foreach (FenceWindow w in windows.Values) w.Dispose();
+            windows.Clear();
+            foreach (Fence f in Config.Fences) AddWindow(f);
+            Sync();
+        }
+
+        FenceWindow AddWindow(Fence f)
+        {
+            FenceWindow w = new FenceWindow(this, f);
+            windows[f.Id] = w;
+            if (!hidden || f.KeepVisible) { w.Show(); w.Attach(); w.Render(); }
+            return w;
+        }
+
+        public IList<Rectangle> OtherBounds(FenceWindow me)
+        {
+            List<Rectangle> l = new List<Rectangle>();
+            foreach (FenceWindow w in windows.Values) if (w != me && w.Visible) l.Add(w.VisibleBounds);
+            return l;
+        }
+
+        public IList<Rectangle> WorkAreas()
+        {
+            List<Rectangle> l = new List<Rectangle>();
+            foreach (Screen s in Screen.AllScreens) l.Add(s.WorkingArea);
+            return l;
+        }
+
+        static string ScreenKey()
+        {
+            List<string> l = new List<string>();
+            foreach (Screen s in Screen.AllScreens) l.Add(s.Bounds.X + "," + s.Bounds.Y + "," + s.Bounds.Width + "x" + s.Bounds.Height);
+            l.Sort(StringComparer.Ordinal);
+            return string.Join(";", l.ToArray());
+        }
+
+        void OnDisplayChanged(object sender, EventArgs e)
+        {
+            if (exiting) return;
+            ui.BeginInvoke(new MethodInvoker(delegate { screens = ScreenKey(); FitToScreens(); Wallpaper.Refresh(); RefreshAll(); }));
+        }
+
+        /// <summary>Uses the layout last seen with these monitors, or nudges fences back into view.</summary>
+        void FitToScreens()
+        {
+            foreach (Fence f in Config.Fences)
+            {
+                Placement p = f.FindPlacement(screens);
+                f.Bounds = p != null ? new Rectangle(p.X, p.Y, p.W, p.H) : Geometry.Clamp(f.Bounds, WorkAreas());
+            }
+        }
+
+        public void BoundsChanged(FenceWindow w) { w.Model.Remember(screens); SaveSoon(); }
+
+        public void RefreshAll() { foreach (FenceWindow w in windows.Values) w.ModelChanged(); }
+
+        public void FenceClicked(FenceWindow me) { foreach (FenceWindow w in windows.Values) if (w != me) w.ClearSelection(); }
+
+        void Pulse()
+        {
+            if (exiting) return;
+            IntPtr h = DesktopHost.Host();
+            if (h != Host)
+            {
+                // Explorer restarted and took its owned windows with it.
+                Host = h;
+                if (!Peeking) Rebuild();
+            }
+            KeepIconsHidden();
+            if (Wallpaper.Refresh()) RefreshAll();
+            long n = Shell.RecycleCount();
+            if (n != recycled) { if (recycled >= 0) { Icons.Forget(Shell.RecycleBin); foreach (FenceWindow w in windows.Values) if (w.Contains(Shell.RecycleBin)) w.RequestRender(); } recycled = n; }
+        }
+
+        void KeepIconsHidden() { if (!demo) DesktopHost.ShowIcons(!Config.HideNativeIcons && !hidden); }
+
+        // ---- syncing with the file system --------------------------------------------------
+
+        public void SyncSoon() { if (exiting) return; syncTimer.Stop(); syncTimer.Start(); }
+
+        public void Sync()
+        {
+            if (exiting) return;
+            if (DragItems != null) { SyncSoon(); return; }
+            List<ShellItem> all = Shell.Desktop();
+            Dictionary<string, List<ShellItem>> per = new Dictionary<string, List<ShellItem>>();
+            foreach (Fence f in Config.Fences) per[f.Id] = f.IsPortal ? Shell.Folder(f.Folder, 2000) : new List<ShellItem>();
+            bool changed = false;
+            foreach (ShellItem i in all)
+            {
+                Fence owner = Config.OwnerOf(i.Path);
+                if (owner == null) { owner = RuleFor(i) ?? Config.Inbox; owner.Items.Add(i.Path); changed = true; }
+                per[owner.Id].Add(i);
+            }
+            foreach (Fence f in Config.Fences)
+            {
+                Shell.Sort(per[f.Id], f);
+                FenceWindow w;
+                if (windows.TryGetValue(f.Id, out w)) w.SetItems(per[f.Id]);
+            }
+            if (changed) SaveSoon();
+        }
+
+        Fence RuleFor(ShellItem i)
+        {
+            if (i.IsVirtual) return null;
+            foreach (Fence f in Config.Fences) if (!f.IsPortal && Rules.Matches(f.Rule, i.FileName, i.IsFolder)) return f;
+            return null;
+        }
+
+        void Watch()
+        {
+            foreach (FileSystemWatcher w in watchers) w.Dispose();
+            watchers.Clear();
+            List<string> dirs = Shell.DesktopFolders();
+            foreach (Fence f in Config.Fences) if (f.IsPortal && !dirs.Contains(f.Folder)) dirs.Add(f.Folder);
+            foreach (string d in dirs)
+            {
+                try
+                {
+                    FileSystemWatcher w = new FileSystemWatcher(d);
+                    w.SynchronizingObject = ui;
+                    w.NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Attributes;
+                    w.Created += delegate { SyncSoon(); };
+                    w.Deleted += delegate { SyncSoon(); };
+                    w.Changed += delegate { SyncSoon(); };
+                    w.Error += delegate { SyncSoon(); };
+                    w.Renamed += delegate(object s, RenamedEventArgs e)
+                    {
+                        // Programs that save via a temp file rename over an item that already has a home.
+                        if (Config.OwnerOf(e.FullPath) == null) Renamed(e.OldFullPath, e.FullPath);
+                        SyncSoon();
+                    };
+                    w.EnableRaisingEvents = true;
+                    watchers.Add(w);
+                }
+                catch (Exception ex) { Log.Write("Cannot watch " + d, ex); }
+            }
+        }
+
+        public void Renamed(string from, string to) { Config.Rename(from, to); SaveSoon(); }
+
+        public bool AllOnDesktop(string[] files)
+        {
+            foreach (string f in files) if (!Shell.IsOnDesktop(f)) return false;
+            return true;
+        }
+
+        public void Reassign(List<ShellItem> moving, FenceWindow target, int index)
+        {
+            string before = index >= 0 && index < target.Model.Items.Count ? target.Model.Items[index] : null;
+            foreach (ShellItem i in moving) if (i.Path == before) before = null; // dropped onto itself
+            if (before == null && index >= 0)
+                for (int k = index; k < target.Model.Items.Count && before == null; k++)
+                    if (!moving.Exists(delegate(ShellItem m) { return m.Path == target.Model.Items[k]; })) before = target.Model.Items[k];
+            foreach (ShellItem i in moving) Config.Assign(i.Path, target.Model, before == null ? -1 : target.Model.IndexOf(before));
+            SaveSoon(); SyncSoon();
+        }
+
+        /// <summary>Brings outside files into a fence, touching the disk only if they aren't on the desktop already.</summary>
+        public void Import(FenceWindow target, string[] files, bool copy, int index)
+        {
+            Fence f = target.Model;
+            string dir = f.IsPortal ? f.Folder : Shell.UserDesktop;
+            List<string> outside = new List<string>();
+            string before = index >= 0 && index < f.Items.Count ? f.Items[index] : null;
+            foreach (string p in files)
+            {
+                bool here = f.IsPortal ? Shell.SamePath(Path.GetDirectoryName(p), dir) : Shell.IsOnDesktop(p);
+                if (here && !copy) { if (!f.IsPortal) Config.Assign(p, f, before == null ? -1 : f.IndexOf(before)); continue; }
+                if (here) continue;
+                outside.Add(p);
+                // Claim the destination first so the file lands here rather than wherever a rule says.
+                if (!f.IsPortal) Config.Assign(Path.Combine(dir, Path.GetFileName(p)), f, before == null ? -1 : f.IndexOf(before));
+            }
+            if (outside.Count > 0) { if (copy) Shell.Copy(target.Handle, outside, dir); else Shell.Move(target.Handle, outside, dir); }
+            SaveSoon(); SyncSoon();
+        }
+
+        // ---- saving and snapshots ----------------------------------------------------------
+
+        public void SaveSoon() { saveTimer.Stop(); saveTimer.Start(); }
+
+        void SaveNow()
+        {
+            saveTimer.Stop();
+            try { Store.Save(Config); }
+            catch (Exception ex) { Log.Write("Could not save the layout", ex); }
+        }
+
+        public void Restore(string path)
+        {
+            Config c;
+            try { c = Store.Read(path); }
+            catch (Exception ex)
+            {
+                MessageBox.Show("That snapshot couldn't be read.\n\n" + ex.Message, "PicketFence", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            Store.Snapshot(Config, "Before restore " + DateTime.Now.ToString("yyyy-MM-dd HH.mm"));
+            Config = c;
+            FitToScreens(); Rebuild(); Watch(); ApplySettings(); SaveNow();
+        }
+
+        // ---- adding, removing, tidying -----------------------------------------------------
+
+        int S(float v) { return (int)(v * Dpi); }
+
+        void FirstPlacement()
+        {
+            Rectangle a = Screen.PrimaryScreen.WorkingArea;
+            Fence f = Config.Inbox;
+            f.Bounds = new Rectangle(a.Left + S(16), a.Top + S(16), Math.Min(S(520), a.Width / 2), a.Height - S(32));
+        }
+
+        Fence Create(string title, Rectangle at)
+        {
+            Fence f = new Fence();
+            f.Title = title; f.Color = Config.DefaultColor; f.Opacity = Config.DefaultOpacity; f.IconSize = Config.DefaultIconSize;
+            f.Bounds = at; f.Remember(screens);
+            return f;
+        }
+
+        void Add(Fence f) { Config.Fences.Add(f); AddWindow(f); SaveSoon(); }
+
+        public void DrawNew(string folder)
+        {
+            SetHidden(false);
+            Rectangle r;
+            using (DrawOverlay o = new DrawOverlay(Dpi)) { if (o.ShowDialog() != DialogResult.OK) return; r = o.Result; }
+            Fence f = Create(folder == null ? "New fence" : FolderTitle(folder), r);
+            f.Folder = folder;
+            Add(f);
+            if (folder != null) Watch();
+            Sync();
+            if (folder == null) { windows[f.Id].Activate(); windows[f.Id].RenameTitle(); }
+        }
+
+        static string FolderTitle(string d) { string n = Path.GetFileName(d.TrimEnd('\\')); return n.Length == 0 ? d : n; }
+
+        public void NewPortal()
+        {
+            using (FolderBrowserDialog d = new FolderBrowserDialog())
+            {
+                d.Description = "Choose a folder to show on your desktop";
+                if (d.ShowDialog() == DialogResult.OK) DrawNew(d.SelectedPath);
+            }
+        }
+
+        void Remove(FenceWindow w)
+        {
+            Fence f = w.Model;
+            string q = f.IsPortal ? "Remove the \"" + f.Title + "\" portal? The folder and its files stay where they are."
+                : "Remove \"" + f.Title + "\"? Its " + w.Items.Count + " item(s) move to \"" + Config.Inbox.Title + "\". No files are deleted.";
+            if (MessageBox.Show(q, "PicketFence", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            Config.Fences.Remove(f);
+            windows.Remove(f.Id);
+            foreach (string p in f.Items) Config.Assign(p, Config.Inbox, -1);
+            w.Dispose();
+            if (f.IsPortal) Watch();
+            Sync(); SaveSoon();
+        }
+
+        static readonly string[,] categories =
+        {
+            { "Apps", "@apps" }, { "Folders", "@folders" }, { "Documents", "@documents" }, { "Pictures", "@images" }, { "Media", "@media" }, { "Archives", "@archives" }
+        };
+
+        /// <summary>Sorts whatever is loose in the catch-all fence; anything already filed is left alone.</summary>
+        public void Tidy()
+        {
+            Store.Snapshot(Config, "Before tidy " + DateTime.Now.ToString("yyyy-MM-dd HH.mm"));
+            SetHidden(false);
+            Dictionary<string, List<ShellItem>> found = new Dictionary<string, List<ShellItem>>();
+            List<ShellItem> loose = new List<ShellItem>();
+            foreach (ShellItem i in Shell.Desktop()) { Fence o = Config.OwnerOf(i.Path); if ((o == null || o.Inbox) && !i.IsVirtual) loose.Add(i); }
+            Shell.Sort(loose, NameOrder());
+            int left = 0;
+            foreach (ShellItem i in loose)
+            {
+                Fence f = RuleFor(i);
+                if (f != null) { Config.Assign(i.Path, f, -1); continue; }
+                bool placed = false;
+                for (int c = 0; c < categories.GetLength(0) && !placed; c++)
+                {
+                    if (!Rules.Matches(categories[c, 1], i.FileName, i.IsFolder)) continue;
+                    if (!found.ContainsKey(categories[c, 0])) found[categories[c, 0]] = new List<ShellItem>();
+                    found[categories[c, 0]].Add(i); placed = true;
+                }
+                if (!placed) left++;
+            }
+
+            Rectangle area = Screen.PrimaryScreen.WorkingArea;
+            int gap = S(12), cellW = Math.Max(78, Config.DefaultIconSize + 26), cellH = Config.DefaultIconSize + 52;
+            List<Rectangle> taken = new List<Rectangle>();
+            Fence inbox = Config.Inbox;
+            bool untouched = inbox.Placements.Count == 0;
+            foreach (Fence f in Config.Fences) if (!(f.Inbox && untouched)) taken.Add(windows[f.Id].VisibleBounds);
+            for (int c = 0; c < categories.GetLength(0); c++)
+            {
+                List<ShellItem> l;
+                if (!found.TryGetValue(categories[c, 0], out l)) continue;
+                Rectangle r = Geometry.FindSpace(SizeFor(l.Count, cellW, cellH), taken, area, gap);
+                taken.Add(r);
+                Fence f = Create(categories[c, 0], r);
+                f.Rule = categories[c, 1];
+                foreach (ShellItem i in l) Config.Assign(i.Path, f, -1);
+                Add(f);
+            }
+            if (untouched)
+            {
+                inbox.Bounds = Geometry.FindSpace(SizeFor(left + 2, cellW, cellH), taken, area, gap);
+                inbox.Remember(screens);
+                windows[inbox.Id].ModelChanged();
+            }
+            foreach (ShellItem i in loose) if (Config.OwnerOf(i.Path) == null) inbox.Items.Add(i.Path);
+            Sync(); SaveSoon();
+        }
+
+        static Fence NameOrder() { Fence f = new Fence(); f.Sort = SortMode.Name; return f; }
+
+        Size SizeFor(int count, int cellW, int cellH)
+        {
+            int cols = count <= 3 ? 3 : count <= 12 ? 4 : 5, rows = Math.Max(1, Math.Min(3, (count + cols - 1) / cols));
+            return new Size(S(cols * cellW + 24), S(rows * cellH + 44));
+        }
+
+        void Welcome()
+        {
+            if (Config.Fences.Count > 1) return;
+            DialogResult r = MessageBox.Show(
+                "Your desktop icons now live inside a fence.\n\nSort them into fences by type now? Your files stay exactly where they are: only how they're shown changes.\n\n" +
+                "You can do this later from the PicketFence icon by the clock.", "Welcome to PicketFence", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (r == DialogResult.Yes) Tidy();
+            else SaveNow();
+        }
+
+        // ---- hide, peek --------------------------------------------------------------------
+
+        public void SetHidden(bool hide)
+        {
+            hidden = hide;
+            foreach (FenceWindow w in windows.Values) w.FadeTo(hide && !w.Model.KeepVisible ? 0 : 1);
+            KeepIconsHidden();
+        }
+
+        public void TogglePeek() { if (Peeking) EndPeek(); else BeginPeek(); }
+
+        void BeginPeek()
+        {
+            if (hidden) SetHidden(false);
+            Peeking = true; peekSettling = true;
+            FenceWindow first = null;
+            foreach (FenceWindow w in windows.Values) { w.Attach(); if (first == null) first = w; }
+            if (first != null) { Native.SetForegroundWindow(first.Handle); first.Activate(); }
+            Timer t = new Timer();
+            t.Interval = 300; t.Tick += delegate { t.Dispose(); peekSettling = false; };
+            t.Start();
+        }
+
+        public void EndPeek()
+        {
+            if (!Peeking) return;
+            Peeking = false;
+            foreach (FenceWindow w in windows.Values)
+            {
+                if (!w.IsHandleCreated) continue;
+                Native.SetWindowPos(w.Handle, Native.HWND_NOTOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+                w.Attach();
+            }
+        }
+
+        // ---- settings, menus ---------------------------------------------------------------
+
+        public void ApplySettings()
+        {
+            KeepIconsHidden();
+            sink.SetHotkey(Config.PeekHotkey && !demo);
+        }
+
+        public void ShowSettings()
+        {
+            if (settings == null || settings.IsDisposed) settings = new SettingsForm(this);
+            settings.Show(); settings.Activate();
+        }
+
+        void BuildTray()
+        {
+            tray.Icon = Theme.AppIcon(SystemInformation.SmallIconSize);
+            tray.Text = "PicketFence";
+            ContextMenuStrip m = Theme.Menu();
+            m.Opening += delegate { m.Items.Clear(); FillGlobal(m.Items, true); };
+            m.Items.Add("PicketFence");
+            tray.ContextMenuStrip = m;
+            tray.MouseDoubleClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) TogglePeek(); };
+            tray.Visible = !demo;
+        }
+
+        static ToolStripMenuItem Item(string text, EventHandler click) { return new ToolStripMenuItem(text, null, click); }
+        static ToolStripMenuItem Check(string text, bool on, EventHandler click) { ToolStripMenuItem i = Item(text, click); i.Checked = on; return i; }
+
+        void FillGlobal(ToolStripItemCollection m, bool isTray)
+        {
+            m.Add(Item("New fence…", delegate { DrawNew(null); }));
+            m.Add(Item("New folder portal…", delegate { NewPortal(); }));
+            m.Add(Item("Tidy my desktop", delegate { Tidy(); }));
+            m.Add(new ToolStripSeparator());
+            if (isTray)
+            {
+                ToolStripMenuItem peek = Item("Bring fences to front", delegate { TogglePeek(); });
+                if (HotkeyName != null) peek.ShortcutKeyDisplayString = HotkeyName;
+                m.Add(peek);
+                m.Add(Check("Hide fences", hidden, delegate { SetHidden(!hidden); }));
+            }
+            m.Add(Check("Lock layout", Config.Locked, delegate { Config.Locked = !Config.Locked; SaveSoon(); }));
+            m.Add(Item("Settings…", delegate { ShowSettings(); }));
+            if (isTray) { m.Add(new ToolStripSeparator()); m.Add(Item("Exit", delegate { Quit(); })); }
+        }
+
+        public void ShowFenceMenu(FenceWindow w, Point at)
+        {
+            Fence f = w.Model;
+            ContextMenuStrip m = Theme.Menu();
+            EventHandler done = delegate { w.ModelChanged(); SaveSoon(); };
+            m.Items.Add(Item("Rename", delegate { w.RenameTitle(); }));
+            m.Items.Add(Item(f.RolledUp ? "Unroll" : "Roll up", delegate { w.ToggleRoll(); }));
+            if (f.IsPortal) m.Items.Add(Item("Open folder", delegate { Shell.Open(f.Folder); }));
+            ToolStripMenuItem paste = Item("Paste", delegate { w.Paste(); });
+            try { paste.Enabled = Clipboard.ContainsFileDropList(); } catch (ExternalException) { paste.Enabled = false; }
+            m.Items.Add(paste);
+            m.Items.Add(new ToolStripSeparator());
+
+            ToolStripMenuItem view = Item("View", null), sort = Item("Sort by", null), colour = Item("Colour", null);
+            int[] sizes = { 32, 48, 64, 96 }; string[] names = { "Small icons", "Medium icons", "Large icons", "Huge icons" };
+            for (int i = 0; i < sizes.Length; i++)
+            {
+                int size = sizes[i];
+                view.DropDownItems.Add(Check(names[i], f.View == ViewMode.Icons && f.IconSize == size, delegate { f.View = ViewMode.Icons; f.IconSize = size; done(null, null); }));
+            }
+            view.DropDownItems.Add(Check("List", f.View == ViewMode.List, delegate { f.View = ViewMode.List; done(null, null); }));
+            view.DropDownItems.Add(new ToolStripSeparator());
+            view.DropDownItems.Add(Check("Picket trim", f.Pickets, delegate { f.Pickets = !f.Pickets; done(null, null); }));
+            view.DropDownItems.Add(Check("Stay visible when fences are hidden", f.KeepVisible, delegate { f.KeepVisible = !f.KeepVisible; SaveSoon(); }));
+            foreach (SortMode mode in (SortMode[])Enum.GetValues(typeof(SortMode)))
+            {
+                SortMode pick = mode;
+                if (f.IsPortal && pick == SortMode.Manual) continue;
+                bool on = f.Sort == pick || (f.IsPortal && pick == SortMode.Name && f.Sort == SortMode.Manual);
+                sort.DropDownItems.Add(Check(pick.ToString(), on, delegate { f.Sort = pick; SaveSoon(); Sync(); }));
+            }
+            sort.DropDownItems.Add(new ToolStripSeparator());
+            sort.DropDownItems.Add(Check("Reverse", f.Descending, delegate { f.Descending = !f.Descending; SaveSoon(); Sync(); }));
+            for (int i = 0; i < Theme.Colours.GetLength(0); i++)
+            {
+                string hex = Theme.Colours[i, 1];
+                ToolStripMenuItem c = Item(Theme.Colours[i, 0], delegate { f.Color = hex; done(null, null); });
+                c.Image = Theme.Swatch(FenceWindow.Parse(hex));
+                colour.DropDownItems.Add(c);
+            }
+            m.Items.AddRange(new ToolStripItem[] { view, sort, colour });
+            m.Items.Add(Item("Fence options…", delegate
+            {
+                using (FenceDialog d = new FenceDialog(f)) if (d.ShowDialog() == DialogResult.OK) { w.ModelChanged(); SaveSoon(); if (d.ApplyRule) ApplyRule(f); Sync(); }
+            }));
+            ToolStripMenuItem rm = Item("Remove fence", delegate { Remove(w); });
+            rm.Enabled = !f.Inbox;
+            if (f.Inbox) rm.ToolTipText = "This fence catches new desktop items, so it can't be removed.";
+            m.Items.Add(rm);
+            m.Items.Add(new ToolStripSeparator());
+            FillGlobal(m.Items, false);
+            MenuOpen = true;
+            m.Closed += delegate { MenuOpen = false; ui.BeginInvoke(new MethodInvoker(m.Dispose)); };
+            Native.SetForegroundWindow(w.Handle);
+            m.Show(at);
+        }
+
+        void ApplyRule(Fence f)
+        {
+            foreach (ShellItem i in Shell.Desktop())
+                if (!i.IsVirtual && Rules.Matches(f.Rule, i.FileName, i.IsFolder) && f.IndexOf(i.Path) < 0) Config.Assign(i.Path, f, -1);
+        }
+
+        // ---- lifetime ----------------------------------------------------------------------
+
+        public void Quit()
+        {
+            if (exiting) return;
+            SaveNow();
+            exiting = true;
+            tray.Visible = false;
+            SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+            pulse.Stop(); syncTimer.Stop();
+            foreach (FileSystemWatcher w in watchers) w.Dispose();
+            foreach (FenceWindow w in windows.Values) w.Dispose();
+            sink.DestroyHandle();
+            Icons.Dispose();
+            if (!demo) DesktopHost.ShowIcons(true);
+            ExitThread();
+        }
+
+        /// <summary>Paints the wallpaper and every fence into a PNG, so docs never show a real desktop.</summary>
+        public void Shot(string file, string wallpaper)
+        {
+            Timer t = new Timer();
+            int quiet = 0;
+            t.Interval = 400;
+            t.Tick += delegate
+            {
+                if (!Icons.Idle) { quiet = 0; return; }
+                if (++quiet < 4) return;
+                t.Dispose();
+                Rectangle b = Screen.PrimaryScreen.Bounds;
+                using (Bitmap bmp = new Bitmap(b.Width, b.Height))
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    if (wallpaper != null) using (Image i = Image.FromFile(wallpaper)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; g.DrawImage(i, 0, 0, b.Width, b.Height); }
+                    foreach (Fence f in Config.Fences) windows[f.Id].DrawTo(g);
+                    bmp.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+                }
+                Quit();
+            };
+            t.Start();
+        }
+
+        /// <summary>A hidden top-level window for hotkeys, raw mouse input and broadcasts.</summary>
+        sealed class Sink : NativeWindow
+        {
+            readonly Manager m;
+            readonly int taskbarCreated = Native.RegisterWindowMessage("TaskbarCreated"), show = Native.RegisterWindowMessage(Program.ShowMessage);
+            int lastClick; Point lastAt; bool lastBare, hotkey;
+
+            public Sink(Manager m)
+            {
+                this.m = m;
+                CreateParams p = new CreateParams();
+                p.Caption = "PicketFenceSink"; p.ExStyle = Native.WS_EX_TOOLWINDOW;
+                CreateHandle(p);
+                Native.RAWINPUTDEVICE d = new Native.RAWINPUTDEVICE();
+                d.UsagePage = 1; d.Usage = 2; d.Flags = 0x100; d.Target = Handle; // mouse, even when in the background
+                Native.RegisterRawInputDevices(new Native.RAWINPUTDEVICE[] { d }, 1, Marshal.SizeOf(typeof(Native.RAWINPUTDEVICE)));
+            }
+
+            public void SetHotkey(bool on)
+            {
+                if (on == hotkey) return;
+                if (on)
+                {
+                    // Ctrl+Alt+Space is popular, so fall back to Ctrl+Alt+F when something else owns it.
+                    if (Native.RegisterHotKey(Handle, 1, 3, 0x20)) m.HotkeyName = "Ctrl+Alt+Space";
+                    else if (Native.RegisterHotKey(Handle, 1, 3, 0x46)) m.HotkeyName = "Ctrl+Alt+F";
+                    hotkey = m.HotkeyName != null;
+                    if (!hotkey) Log.Write("No free shortcut for bringing fences to the front", null);
+                }
+                else { Native.UnregisterHotKey(Handle, 1); hotkey = false; m.HotkeyName = null; }
+            }
+
+            protected override void WndProc(ref Message msg)
+            {
+                if (msg.Msg == Native.WM_INPUT) RawMouse(msg.LParam);
+                else if (msg.Msg == Native.WM_HOTKEY) m.TogglePeek();
+                else if (msg.Msg == taskbarCreated) m.Host = new IntPtr(-1); // forces a rebuild on the next pulse
+                else if (msg.Msg == show && !m.demo) m.ShowSettings();
+                else if (msg.Msg == 0x16 && msg.WParam != IntPtr.Zero) m.Quit(); // WM_ENDSESSION
+                base.WndProc(ref msg);
+            }
+
+            void RawMouse(IntPtr h)
+            {
+                int header = 8 + 2 * IntPtr.Size, size = 0;
+                Native.GetRawInputData(h, 0x10000003, IntPtr.Zero, ref size, header);
+                if (size <= 0 || size > 256) return;
+                IntPtr buf = Marshal.AllocHGlobal(size);
+                int buttons;
+                try
+                {
+                    if (Native.GetRawInputData(h, 0x10000003, buf, ref size, header) <= 0) return;
+                    buttons = (ushort)Marshal.ReadInt16(buf, header + 4);
+                }
+                finally { Marshal.FreeHGlobal(buf); }
+                if ((buttons & 0x15) == 0) return; // no button went down
+                Point p = Cursor.Position;
+                if (m.Peeking && !m.peekSettling && !m.MenuOpen && m.OutsideFences(p)) m.EndPeek();
+                if ((buttons & 1) == 0 || !m.Config.DoubleClickHides || m.demo) return;
+                int now = Environment.TickCount;
+                Size d = SystemInformation.DoubleClickSize;
+                bool bare = DesktopHost.IsBareDesktop(p);
+                if (bare && lastBare && unchecked(now - lastClick) <= SystemInformation.DoubleClickTime &&
+                    Math.Abs(p.X - lastAt.X) <= d.Width && Math.Abs(p.Y - lastAt.Y) <= d.Height)
+                {
+                    lastBare = false;
+                    m.SetHidden(!m.hidden);
+                    return;
+                }
+                lastBare = bare; lastClick = now; lastAt = p;
+            }
+        }
+
+        bool OutsideFences(Point p)
+        {
+            Control c = Control.FromHandle(Native.WindowFromPoint(new Native.POINT(p.X, p.Y)));
+            return c == null;
+        }
+    }
+}

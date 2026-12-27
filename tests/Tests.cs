@@ -1,0 +1,109 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+
+namespace PicketFence
+{
+    /// <summary>Dependency-free tests for everything that doesn't need a desktop. Exit code is the failure count.</summary>
+    internal static class Tests
+    {
+        static int failed, passed;
+        static void Is(object want, object got, string what)
+        {
+            if (Equals(want, got)) { passed++; return; }
+            failed++;
+            Console.WriteLine("FAIL " + what + ": expected " + want + ", got " + got);
+        }
+
+        static int Main()
+        {
+            RuleTests(); GeometryTests(); AssignTests(); StoreTests();
+            Console.WriteLine(passed + " passed, " + failed + " failed (CLR " + Environment.Version + ")");
+            return failed;
+        }
+
+        static void RuleTests()
+        {
+            Is(true, Rules.Matches("*.pdf", "Report.PDF", false), "wildcard ignores case");
+            Is(true, Rules.Matches("@images; invoice*", "Invoice 12.docx", false), "second pattern");
+            Is(false, Rules.Matches("*.pdf; !draft*", "draft one.pdf", false), "exclusion");
+            Is(false, Rules.Matches("!draft*; *.pdf", "draft one.pdf", false), "exclusion works in any order");
+            Is(true, Rules.Matches("@folders", "Stuff", true), "folder group");
+            Is(false, Rules.Matches("@folders", "Stuff", false), "folder group skips files");
+            Is(false, Rules.Matches("@images", "holiday.png", true), "a folder named like an image is no image");
+            Is(false, Rules.Matches("", "x", false), "empty rule");
+            Is(false, Rules.Matches(" ; ;", "x", false), "blank patterns");
+            Is(true, Rules.Wildcard("a?c*z", "abc--z"), "question mark");
+            Is(false, Rules.Wildcard("a?c", "ac"), "question mark needs a character");
+            DateTime t = DateTime.UtcNow;
+            Rules.Wildcard("*a*a*a*a*a*a*a*a*a*b", new string('a', 5000));
+            Is(true, (DateTime.UtcNow - t).TotalSeconds < 1, "pathological pattern stays fast");
+        }
+
+        static void GeometryTests()
+        {
+            Rectangle screen = new Rectangle(0, 0, 1000, 800);
+            Rectangle[] scr = { screen }, none = { };
+            Is(new Rectangle(0, 100, 200, 200), Geometry.SnapMove(new Rectangle(3, 100, 200, 200), none, scr, 10, 8), "snap to screen edge");
+            Is(new Rectangle(40, 100, 200, 200), Geometry.SnapMove(new Rectangle(40, 100, 200, 200), none, scr, 10, 8), "no snap out of reach");
+            Is(new Rectangle(308, 100, 200, 200), Geometry.SnapMove(new Rectangle(312, 103, 200, 200), new Rectangle[] { new Rectangle(100, 100, 200, 200) }, scr, 10, 8), "snap beside a fence with a gap");
+            Is(new Rectangle(100, 100, 292, 200), Geometry.SnapSize(new Rectangle(100, 100, 289, 200), "R", new Rectangle[] { new Rectangle(400, 100, 200, 200) }, scr, 10, 8), "resize snaps the dragged edge only");
+            Is(new Rectangle(800, 600, 200, 200), Geometry.Clamp(new Rectangle(5000, 5000, 200, 200), scr), "clamp off-screen");
+            Is(new Rectangle(0, 0, 1000, 800), Geometry.Clamp(new Rectangle(-50, -50, 4000, 4000), scr), "clamp oversized");
+            Rectangle second = new Rectangle(1000, 0, 1000, 800);
+            Is(new Rectangle(1200, 10, 200, 200), Geometry.Clamp(new Rectangle(1200, 10, 200, 200), new Rectangle[] { screen, second }), "stays on second screen");
+            Rectangle a = Geometry.FindSpace(new Size(300, 300), none, screen, 10);
+            Rectangle b = Geometry.FindSpace(new Size(300, 300), new Rectangle[] { a }, screen, 10);
+            Rectangle c = Geometry.FindSpace(new Size(300, 300), new Rectangle[] { a, b }, screen, 10);
+            Is(false, a.IntersectsWith(b) || a.IntersectsWith(c) || b.IntersectsWith(c), "found spaces do not overlap");
+            Is(true, screen.Contains(a) && screen.Contains(b) && screen.Contains(c), "found spaces are on screen");
+        }
+
+        static void AssignTests()
+        {
+            Config c = new Config(); c.Normalise();
+            Fence f = new Fence(); c.Fences.Add(f);
+            foreach (string s in new string[] { "a", "b", "c", "d" }) c.Assign(s, f, -1);
+            c.Assign("a", f, 3);
+            Is("b,c,a,d", string.Join(",", f.Items.ToArray()), "reorder forwards");
+            c.Assign("d", f, 0);
+            Is("d,b,c,a", string.Join(",", f.Items.ToArray()), "reorder backwards");
+            c.Assign("B", c.Inbox, -1);
+            Is(1, c.Inbox.Items.Count, "moves between fences ignoring case");
+            Is(3, f.Items.Count, "leaves the old fence");
+            c.Rename("c", "z");
+            Is("d,z,a", string.Join(",", f.Items.ToArray()), "rename keeps its place");
+            c.Rename("a", "A");
+            Is(3, f.Items.Count, "case-only rename loses nothing");
+        }
+
+        static void StoreTests()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "PicketFenceTests-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Store s = new Store(dir);
+                Config c = s.Load();
+                Is(true, s.IsNew, "first run");
+                Is(true, c.Inbox != null, "always an inbox");
+                Fence f = new Fence(); f.Title = "Ünïcode & <tags>"; f.Rule = "@apps"; f.Items.Add(@"C:\x\y.lnk"); f.Bounds = new Rectangle(-900, 5, 300, 200); f.Remember("s1");
+                c.Fences.Add(f);
+                s.Save(c); s.Save(c);
+                Config r = s.Load();
+                Is(false, s.IsNew, "second run");
+                Is("Ünïcode & <tags>", r.Fences[1].Title, "title survives");
+                Is(-900, r.Fences[1].FindPlacement("s1").X, "placement survives");
+                Is(@"C:\x\y.lnk", r.Fences[1].Items[0], "items survive");
+                File.WriteAllText(s.ConfigPath, "<Config><Fen");
+                Is(2, s.Load().Fences.Count, "falls back to the backup when damaged");
+                Is(true, File.Exists(s.ConfigPath + ".broken"), "keeps the damaged file");
+                s.Snapshot(c, "a/b:c"); s.Snapshot(c, "a/b:c");
+                Is(2, s.Snapshots().Length, "snapshots never overwrite");
+                r.Fences[0].Inbox = r.Fences[1].Inbox = true; r.Normalise();
+                Is(true, r.Fences[0].Inbox && !r.Fences[1].Inbox, "only one inbox");
+            }
+            finally { Directory.Delete(dir, true); }
+        }
+    }
+}
