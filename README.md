@@ -18,7 +18,7 @@ Prefer no installer? Get the zip instead, unzip it anywhere and run `PicketFence
 
 PicketFence starts with Windows from then on. To stop that, untick **Start with Windows** in Settings. The app isn't code-signed, so Windows may show a SmartScreen warning on first run.
 
-<p align="center"><img src="assets/screenshot.png" alt="A demo desktop with fences for apps, pictures, documents and folders, a live folder list and a rolled-up fence" width="100%"></p>
+<p align="center"><img src="assets/screenshot.png" alt="A demo desktop with fences for apps, pictures and folders, a tabbed stack, a note, a live folder list and a rolled-up fence" width="100%"></p>
 
 ## What it does
 
@@ -26,6 +26,8 @@ PicketFence starts with Windows from then on. To stop that, untick **Start with 
 |---|---|
 | 🪵 **Fences** | Draw one anywhere. Drag, resize and snap them together, with an optional picket trim. |
 | 🖱️ **Loose icons** | Keep any icon on the open desktop, just like normal. Drag icons in and out of fences freely. |
+| 🗂️ **Tabs** | Drop one fence on another's title to stack them, then click a tab to switch. Pull a tab out to separate it. |
+| 📝 **Notes** | A notepad on your desktop. Click it and type; it saves as you go. |
 | 📂 **Folder portals** | Show any folder live on the desktop, as icons or a list. |
 | 🧹 **Tidy my desktop** | One click sorts loose icons into Apps, Folders, Documents, Pictures, Media and Archives. |
 | 🧲 **Rules** | New files go to the right fence by themselves. |
@@ -57,7 +59,8 @@ Groups: `@apps` `@folders` `@documents` `@images` `@media` `@archives` `@code`. 
 | Keys | Action |
 |---|---|
 | Ctrl+Alt+Space | Bring fences to the front, or send them back |
-| Ctrl + scroll | Change icon size, in a fence or on the desktop |
+| Ctrl + scroll | Change icon size, or text size in a note |
+| Ctrl+Tab, or scroll over the tabs | Switch tabs in a stack |
 | F2 | Rename the selected item, or the fence if nothing is selected |
 | Alt while dragging a fence | Skip snapping |
 | Start typing, or Ctrl+F | Search every fence, portal and loose icon |
@@ -66,6 +69,8 @@ Groups: `@apps` `@folders` `@documents` `@images` `@media` `@archives` `@code`. 
 ## Good to know
 
 - **Dragging in files from elsewhere** works like the normal desktop: they move from the same drive and copy from another. Hold Ctrl to copy or Shift to move.
+- **Stacking fences:** drag a fence by its title onto another fence's title. The front tab moves the whole stack, and any other tab can be pulled out. The **Tabs** menu does the same without dragging.
+- **Notes** are plain text, stored unencrypted with your layout, so don't keep passwords in them. Undo and snapshots never change what you've written, though Undo can bring back a removed note.
 - **Undo covers the layout,** not changes to the files themselves, such as deleting or copying.
 - **You'll see two PicketFence processes.** The small one only waits to bring your icons back if the main one is killed. If both are killed, run `PicketFence.exe --restore`.
 - **View and Sort by** in the desktop's right-click menu only affect Explorer's own icons. Use **Line up loose icons** in the PicketFence menu instead.
@@ -77,7 +82,7 @@ Groups: `@apps` `@folders` `@documents` `@images` `@media` `@archives` `@code`. 
 
 ### Compatibility
 
-It runs on .NET 3.5, which is part of Windows 7, or on .NET 4.x, which is part of Windows 8 and later. Version 1.3 was tested on Windows 11 under both runtimes. It uses only features available since Windows 7, but hasn't yet been run on a real Windows 7, 8 or 10 PC. [Reports are welcome](https://github.com/windowsxpchan/PicketFence/issues).
+It runs on .NET 3.5, which is part of Windows 7, or on .NET 4.x, which is part of Windows 8 and later. Version 1.4 was tested on Windows 11 under both runtimes. It uses only features available since Windows 7, but hasn't yet been run on a real Windows 7, 8 or 10 PC. [Reports are welcome](https://github.com/windowsxpchan/PicketFence/issues).
 
 ## Build it
 

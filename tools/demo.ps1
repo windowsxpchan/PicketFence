@@ -29,14 +29,17 @@ Add-Type -Namespace Demo -Name Gdi -MemberDefinition '[DllImport("gdi32.dll")] p
 $g = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero); $dc = $g.GetHdc()
 $k = [Demo.Gdi]::GetDeviceCaps($dc, 118) / [Demo.Gdi]::GetDeviceCaps($dc, 8) * [Demo.Gdi]::GetDeviceCaps($dc, 88) / 96
 $g.ReleaseHdc($dc); $g.Dispose()
-function Fence($id, $title, $x, $y, $w, $h, $attrs) { "<Fence Id=`"$id`" Title=`"$title`" X=`"$([int]($x*$k))`" Y=`"$([int]($y*$k))`" W=`"$([int]($w*$k))`" H=`"$([int]($h*$k))`" $attrs />" }
+function Fence($id, $title, $x, $y, $w, $h, $attrs, $inner) { "<Fence Id=`"$id`" Title=`"$title`" X=`"$([int]($x*$k))`" Y=`"$([int]($y*$k))`" W=`"$([int]($w*$k))`" H=`"$([int]($h*$k))`" $attrs>$inner</Fence>" }
 $xml = '<?xml version="1.0"?><Config Version="3"><Fences>' +
     (Fence 'apps' 'Apps' 124 32 420 262 'Rule="@apps" Color="#1F4D3A" Opacity="28" Pickets="true" Sort="Name"') +
     (Fence 'pics' 'Pictures' 562 32 420 200 'Rule="@images" Color="#4A2C5E" Opacity="28" IconSize="96" Sort="Name"') +
-    (Fence 'docs' 'Documents' 124 306 420 252 'Rule="@documents" Color="#1D4F73" Opacity="28" Sort="Name"') +
+    (Fence 'docs' 'Documents' 124 306 420 252 'Group="g1" Front="true" Rule="@documents" Color="#1D4F73" Opacity="28" Sort="Name"') +
+    (Fence 'code' 'Code' 124 306 420 252 'Group="g1" Rule="@code" Color="#1D4F73" Opacity="28" Sort="Name"') +
+    (Fence 'todo' 'To do' 124 306 420 252 'Group="g1" Color="#1D4F73" Opacity="28"' '<Note>Mend the gate</Note>') +
     (Fence 'dirs' 'Folders' 562 244 420 156 'Rule="@folders" Color="#B9791F" Opacity="28" Pickets="true" Sort="Name"') +
     (Fence 'proj' 'Projects (live folder)' 1120 32 300 330 "Folder=`"$portal`" View=`"List`" Color=`"#F2F4F1`" Opacity=`"22`"") +
     (Fence 'roll' 'Rolled up' 1120 380 300 200 'RolledUp="true" Rule="@archives" Color="#7A2A2A" Opacity="28"') +
+    (Fence 'note' 'Weekend' 1120 424 300 176 'Color="#B9791F" Opacity="34" TextSize="11"' "<Note>Paint the back fence`n`nBuy:`n  - 2 tins of white`n  - a wide brush`n`nReturn the ladder</Note>") +
     "<Fence Id=`"inbox`" Inbox=`"true`"><Items>$(-join ('::{645FF040-5081-101B-9F08-00AA002F954E}', "$desk\Taxes", "$desk\Shopping list.txt", "$desk\Paint.lnk", "$desk\mystery.dat" | ForEach-Object { "<string>$_</string>" }))</Items></Fence>" + '</Fences></Config>'
 [IO.File]::WriteAllText("$tmp\data\layout.xml", $xml)
 $a = '--data', "`"$tmp\data`"", '--desktop', "`"$desk`"", '--wallpaper', "`"$tmp\wall.png`""

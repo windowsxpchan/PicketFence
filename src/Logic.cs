@@ -1,9 +1,30 @@
 using System;
+using System.Text;
 using System.Collections.Generic;
 using System.Drawing;
 
 namespace PicketFence
 {
+    public static class Notes
+    {
+        public const int MaxLength = 50000;
+
+        /// <summary>Plain text that is safe to store as XML: Unix line ends, and none of the characters XML forbids.</summary>
+        public static string Clean(string s)
+        {
+            s = s.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\v', '\n');
+            StringBuilder b = new StringBuilder(s.Length);
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (char.IsHighSurrogate(c) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1])) { b.Append(c).Append(s[++i]); continue; }
+                if (char.IsSurrogate(c) || c > 0xFFFD || (c < ' ' && c != '\n' && c != '\t')) continue;
+                b.Append(c);
+            }
+            return b.ToString();
+        }
+    }
+
     /// <summary>
     /// Fence rules: semicolon-separated wildcards and @groups, e.g. "@images; invoice*.pdf; !draft*".
     /// A leading ! excludes. The first fence whose rule matches wins.

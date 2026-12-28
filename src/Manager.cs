@@ -84,11 +84,130 @@ namespace PicketFence
         {
             FenceWindow w = new FenceWindow(this, f);
             windows[f.Id] = w;
-            if (!hidden || f.KeepVisible) { w.Show(); w.Attach(); w.Render(); }
+            if (f.Showing && (!hidden || f.KeepVisible)) { w.Show(); w.Attach(); w.Render(); }
             return w;
         }
 
         public ICollection<FenceWindow> Windows { get { return windows.Values; } }
+
+        // ---- tabs --------------------------------------------------------------------------
+
+        public FenceWindow WindowOf(Fence f) { return windows[f.Id]; }
+
+        /// <summary>Brings a tab to the front of its stack.</summary>
+        public FenceWindow ShowTab(Fence f, bool focus)
+        {
+            FenceWindow w = windows[f.Id];
+            if (f.Showing) return w;
+            Config.ShareTabs();
+            FenceWindow from = null;
+            foreach (Fence o in Config.Tabs(f)) if (o.Front) from = windows[o.Id];
+            Config.ShowTab(f);
+            // Show the new one before hiding the old, or Windows would hand the focus to some other program.
+            w.ShowNow(from);
+            if (focus) w.Activate();
+            Arrange(); SaveSoon();
+            return w;
+        }
+
+        /// <summary>Makes what is on screen match which tabs are at the front.</summary>
+        void Arrange()
+        {
+            Config.ShareTabs();
+            foreach (FenceWindow w in windows.Values) if (!w.Loose && w.Model.Showing && !w.Visible && (!hidden || w.Model.KeepVisible)) w.ShowNow(null);
+            foreach (FenceWindow w in windows.Values) if (!w.Loose && !w.Model.Showing) w.HideNow(); else if (!w.Loose) w.ModelChanged();
+        }
+
+        FenceWindow StackTarget(FenceWindow me)
+        {
+            foreach (FenceWindow w in windows.Values) if (w != me && w.TitleContains(Cursor.Position)) return w;
+            return null;
+        }
+
+        public void HintStack(FenceWindow me)
+        {
+            FenceWindow t = me == null ? null : StackTarget(me);
+            foreach (FenceWindow w in windows.Values) w.HintStack(w == me && t != null ? t.Model.Title : null, w == t && t != null);
+        }
+
+        /// <summary>A fence was let go after a drag: either it stays there, or it joins the fence whose title it is on.</summary>
+        public void Dropped(FenceWindow w, Rectangle? before)
+        {
+            FenceWindow t = StackTarget(w);
+            HintStack(null);
+            if (before != null)
+            {
+                Rectangle now = w.Model.Bounds;
+                w.Model.Bounds = before.Value;
+                Checkpoint(t == null ? "move fence" : "stack fences");
+                w.Model.Bounds = now;
+            }
+            if (t != null) { Config.Stack(w.Model, t.Model); w.Activate(); Arrange(); }
+            else w.Model.Remember(screens);
+            SaveSoon();
+        }
+
+        /// <summary>Pulls a tab out into a fence of its own.</summary>
+        public FenceWindow TearOff(Fence f, Point? cursor)
+        {
+            Checkpoint("separate tab");
+            FenceWindow w = windows[f.Id];
+            Config.ShareTabs();
+            Config.Unstack(f);
+            f.RolledUp = false;
+            if (cursor != null) w.FollowTear(cursor.Value);
+            else
+            {
+                List<Rectangle> taken = new List<Rectangle>();
+                foreach (Fence o in Config.Fences) if (!o.Inbox && o != f && o.Showing) taken.Add(windows[o.Id].VisibleBounds);
+                f.Bounds = Geometry.FindSpace(f.Bounds.Size, taken, Screen.FromRectangle(f.Bounds).WorkingArea, S(12));
+            }
+            f.Remember(screens);
+            Arrange(); SaveSoon();
+            return w;
+        }
+
+        void AddTab(FenceWindow w, bool note, string folder)
+        {
+            Checkpoint("add tab");
+            Fence m = w.Model, f = Create(note ? "Note" : folder == null ? "New tab" : FolderTitle(folder), m.Bounds);
+            f.Color = m.Color; f.Opacity = m.Opacity; f.IconSize = m.IconSize; f.Pickets = m.Pickets;
+            f.Folder = folder; if (note) f.Note = "";
+            m.RolledUp = false;
+            Config.Fences.Add(f);
+            Config.Stack(f, m);
+            FenceWindow n = AddWindow(f);
+            n.Activate();
+            Arrange(); SaveSoon();
+            if (folder != null) Watch();
+            Sync();
+            if (note) n.EditNote(null, null); else if (folder == null) n.RenameTitle();
+        }
+
+        ToolStripMenuItem TabMenu(FenceWindow w)
+        {
+            Fence f = w.Model;
+            ToolStripMenuItem m = Item("Tabs", null);
+            m.DropDownItems.Add(Item("New fence tab", delegate { AddTab(w, false, null); }));
+            m.DropDownItems.Add(Item("New note tab", delegate { AddTab(w, true, null); }));
+            m.DropDownItems.Add(Item("New folder tab…", delegate { string d = PickFolder(); if (d != null) AddTab(w, false, d); }));
+            m.DropDownItems.Add(new ToolStripSeparator());
+            ToolStripMenuItem join = Item("Stack with", null);
+            foreach (Fence o in Config.Fences)
+            {
+                if (o.Inbox || o == f || !o.Showing) continue;
+                Fence onto = o;
+                List<string> names = new List<string>();
+                foreach (Fence t in Config.Tabs(o)) names.Add(t.Title.Replace("&", "&&"));
+                join.DropDownItems.Add(Item(string.Join(", ", names.ToArray()), delegate { Checkpoint("stack fences"); Config.Stack(f, onto); w.Activate(); Arrange(); SaveSoon(); }));
+            }
+            join.Enabled = join.DropDownItems.Count > 0;
+            m.DropDownItems.Add(join);
+            ToolStripMenuItem split = Item("Separate this tab", delegate { TearOff(f, null).Activate(); });
+            split.Enabled = f.Group != null;
+            m.DropDownItems.Add(split);
+            return m;
+        }
 
         // ---- undo --------------------------------------------------------------------------
 
@@ -323,7 +442,7 @@ namespace PicketFence
 
         // ---- saving and snapshots ----------------------------------------------------------
 
-        public void SaveSoon() { saveTimer.Stop(); saveTimer.Start(); }
+        public void SaveSoon() { Config.ShareTabs(); saveTimer.Stop(); saveTimer.Start(); }
 
         void SaveNow()
         {
@@ -343,6 +462,7 @@ namespace PicketFence
             }
             Store.Snapshot(Config, "Before restore " + DateTime.Now.ToString("yyyy-MM-dd HH.mm"));
             Checkpoint("restore snapshot");
+            c.KeepNotes(Config);
             Config = c;
             FitToScreens(); Rebuild(); Watch(); ApplySettings(); SaveNow();
         }
@@ -361,41 +481,46 @@ namespace PicketFence
 
         void Add(Fence f) { Config.Fences.Add(f); AddWindow(f); SaveSoon(); }
 
-        public void DrawNew(string folder)
+        public void DrawNew(string folder, bool note)
         {
             SetHidden(false);
             Rectangle r;
             using (DrawOverlay o = new DrawOverlay(Dpi)) { if (o.ShowDialog() != DialogResult.OK) return; r = o.Result; }
-            Checkpoint("new fence");
-            Fence f = Create(folder == null ? "New fence" : FolderTitle(folder), r);
-            f.Folder = folder;
+            Checkpoint(note ? "new note" : "new fence");
+            Fence f = Create(note ? "Note" : folder == null ? "New fence" : FolderTitle(folder), r);
+            f.Folder = folder; if (note) f.Note = "";
             Add(f);
             if (folder != null) Watch();
             Sync();
-            if (folder == null) { windows[f.Id].Activate(); windows[f.Id].RenameTitle(); }
+            if (note) { windows[f.Id].Activate(); windows[f.Id].EditNote(null, null); }
+            else if (folder == null) { windows[f.Id].Activate(); windows[f.Id].RenameTitle(); }
         }
 
         static string FolderTitle(string d) { string n = Path.GetFileName(d.TrimEnd('\\')); return n.Length == 0 ? d : n; }
 
-        public void NewPortal()
+        static string PickFolder()
         {
             using (FolderBrowserDialog d = new FolderBrowserDialog())
             {
                 d.Description = "Choose a folder to show on your desktop";
-                if (d.ShowDialog() == DialogResult.OK) DrawNew(d.SelectedPath);
+                return d.ShowDialog() == DialogResult.OK ? d.SelectedPath : null;
             }
         }
 
         void Remove(FenceWindow w)
         {
             Fence f = w.Model;
-            string q = f.IsPortal ? "Remove the \"" + f.Title + "\" portal? The folder and its files stay where they are."
+            string q = f.IsNote ? "Remove the note \"" + f.Title + "\" and its text? You can bring it back with Undo until PicketFence closes."
+                : f.IsPortal ? "Remove the \"" + f.Title + "\" portal? The folder and its files stay where they are."
                 : "Remove \"" + f.Title + "\"? Its " + w.Items.Count + " item(s) go back to the open desktop. No files are deleted.";
             if (MessageBox.Show(q, "PicketFence", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
-            Checkpoint("remove fence");
+            Checkpoint(f.IsNote ? "remove note" : "remove fence");
+            Config.ShareTabs();
+            Config.Unstack(f);
             Config.Fences.Remove(f);
             windows.Remove(f.Id);
             foreach (string p in f.Items) Config.Assign(p, Config.Inbox, -1);
+            Arrange();
             w.Dispose();
             if (f.IsPortal) Watch();
             Sync(); SaveSoon();
@@ -488,7 +613,7 @@ namespace PicketFence
         public void SetHidden(bool hide)
         {
             hidden = hide;
-            foreach (FenceWindow w in windows.Values) w.FadeTo(hide && !w.Model.KeepVisible ? 0 : 1);
+            foreach (FenceWindow w in windows.Values) if (w.Model.Showing) w.FadeTo(hide && !w.Model.KeepVisible ? 0 : 1);
             KeepIconsHidden();
         }
 
@@ -557,8 +682,9 @@ namespace PicketFence
 
         void FillGlobal(ToolStripItemCollection m, bool isTray)
         {
-            m.Add(Item("New fence…", delegate { DrawNew(null); }));
-            m.Add(Item("New folder portal…", delegate { NewPortal(); }));
+            m.Add(Item("New fence…", delegate { DrawNew(null, false); }));
+            m.Add(Item("New note…", delegate { DrawNew(null, true); }));
+            m.Add(Item("New folder portal…", delegate { string d = PickFolder(); if (d != null) DrawNew(d, false); }));
             m.Add(Item("Tidy my desktop into fences", delegate { Tidy(); }));
             m.Add(Item("Line up loose icons", delegate { LineUp(); }));
             m.Add(new ToolStripSeparator());
@@ -591,19 +717,27 @@ namespace PicketFence
             m.Items.Add(Item("Rename", delegate { w.RenameTitle(); }));
             m.Items.Add(Item(f.RolledUp ? "Unroll" : "Roll up", delegate { w.ToggleRoll(); }));
             if (f.IsPortal) m.Items.Add(Item("Open folder", delegate { Shell.Open(f.Folder); }));
+            if (f.IsNote) m.Items.Add(Item("Edit text", delegate { w.EditNote(null, null); }));
             ToolStripMenuItem paste = Item("Paste", delegate { w.Paste(); });
             try { paste.Enabled = Clipboard.ContainsFileDropList(); } catch (ExternalException) { paste.Enabled = false; }
-            m.Items.Add(paste);
+            if (!f.IsNote) m.Items.Add(paste);
+            m.Items.Add(TabMenu(w));
             m.Items.Add(new ToolStripSeparator());
 
             ToolStripMenuItem view = Item("View", null), sort = Item("Sort by", null), colour = Item("Colour", null);
             int[] sizes = { 32, 48, 64, 96 }; string[] names = { "Small icons", "Medium icons", "Large icons", "Huge icons" };
-            for (int i = 0; i < sizes.Length; i++)
+            int[] points = { 9, 10, 13, 18 }; string[] texts = { "Small text", "Medium text", "Large text", "Huge text" };
+            for (int i = 0; i < points.Length && f.IsNote; i++)
+            {
+                int pt = points[i];
+                view.DropDownItems.Add(Check(texts[i], f.TextSize == pt, delegate { Checkpoint("change note look"); f.TextSize = pt; done(null, null); }));
+            }
+            for (int i = 0; i < sizes.Length && !f.IsNote; i++)
             {
                 int size = sizes[i];
                 view.DropDownItems.Add(Check(names[i], f.View == ViewMode.Icons && f.IconSize == size, delegate { Checkpoint("change fence look"); f.View = ViewMode.Icons; f.IconSize = size; done(null, null); }));
             }
-            view.DropDownItems.Add(Check("List", f.View == ViewMode.List, delegate { Checkpoint("change fence look"); f.View = ViewMode.List; done(null, null); }));
+            if (!f.IsNote) view.DropDownItems.Add(Check("List", f.View == ViewMode.List, delegate { Checkpoint("change fence look"); f.View = ViewMode.List; done(null, null); }));
             view.DropDownItems.Add(new ToolStripSeparator());
             view.DropDownItems.Add(Check("Picket trim", f.Pickets, delegate { Checkpoint("change fence look"); f.Pickets = !f.Pickets; done(null, null); }));
             view.DropDownItems.Add(Check("Stay visible when fences are hidden", f.KeepVisible, delegate { f.KeepVisible = !f.KeepVisible; SaveSoon(); }));
@@ -623,12 +757,12 @@ namespace PicketFence
                 c.Image = Theme.Swatch(FenceWindow.Parse(hex));
                 colour.DropDownItems.Add(c);
             }
-            m.Items.AddRange(new ToolStripItem[] { view, sort, colour });
-            m.Items.Add(Item("Fence options…", delegate
+            m.Items.Add(view); if (!f.IsNote) m.Items.Add(sort); m.Items.Add(colour);
+            m.Items.Add(Item(f.IsNote ? "Note options…" : "Fence options…", delegate
             {
                 using (FenceDialog d = new FenceDialog(f, delegate { Checkpoint("change fence options"); })) if (d.ShowDialog() == DialogResult.OK) { w.ModelChanged(); SaveSoon(); if (d.ApplyRule) ApplyRule(f); Sync(); }
             }));
-            ToolStripMenuItem rm = Item("Remove fence", delegate { Remove(w); });
+            ToolStripMenuItem rm = Item(f.IsNote ? "Remove note" : f.Group != null ? "Remove this tab" : "Remove fence", delegate { Remove(w); });
             m.Items.Add(rm);
             m.Items.Add(new ToolStripSeparator());
             FillGlobal(m.Items, false);
@@ -678,7 +812,7 @@ namespace PicketFence
                 using (Graphics g = Graphics.FromImage(bmp))
                 {
                     if (wallpaper != null) using (Image i = Image.FromFile(wallpaper)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; g.DrawImage(i, 0, 0, b.Width, b.Height); }
-                    foreach (Fence f in Config.Fences) windows[f.Id].DrawTo(g);
+                    foreach (Fence f in Config.Fences) if (f.Showing) windows[f.Id].DrawTo(g);
                     bmp.Save(file, System.Drawing.Imaging.ImageFormat.Png);
                 }
                 Quit();

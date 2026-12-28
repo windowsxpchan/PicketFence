@@ -243,7 +243,7 @@ namespace PicketFence
             TrackBar op = Row("Tint strength", Slider(f.Opacity));
             CheckBox pick = Tick("Picket trim along the top", f.Pickets), keep = Tick("Stay visible when fences are hidden", f.KeepVisible);
             TextBox rule = new TextBox(); rule.Text = f.Rule; rule.Width = 260; CheckBox now = null;
-            if (!f.IsPortal)
+            if (!f.IsPortal && !f.IsNote)
             {
                 Row("Collect items like", rule);
                 Label l = new Label(); l.AutoSize = true; l.MaximumSize = new Size(390, 0); l.ForeColor = Color.DimGray;

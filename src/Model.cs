@@ -39,11 +39,20 @@ namespace PicketFence
         [XmlAttribute] public ViewMode View;
         [XmlAttribute] public SortMode Sort;
         [XmlAttribute] public string Rule = "";
+        /// <summary>Fences sharing a value are tabs in one stack, in list order. Only the front one is shown.</summary>
+        [XmlAttribute] public string Group;
+        [XmlAttribute] public bool Front;
+        /// <summary>The text of a note, or null for any other fence.</summary>
+        public string Note;
+        [XmlAttribute] public int TextSize = 10;
         public List<string> Items = new List<string>();
         public List<Placement> Placements = new List<Placement>();
         public List<Spot> Spots = new List<Spot>();
 
         [XmlIgnore] public bool IsPortal { get { return !string.IsNullOrEmpty(Folder); } }
+        [XmlIgnore] public bool IsNote { get { return Note != null; } }
+        /// <summary>False for a tab that is behind another.</summary>
+        [XmlIgnore] public bool Showing { get { return Group == null || Front; } }
         [XmlIgnore] public Rectangle Bounds
         {
             get { return new Rectangle(X, Y, W, H); }
@@ -120,6 +129,67 @@ namespace PicketFence
             target.Items.Insert(index, path);
         }
 
+        // ---- tabs ----
+
+        /// <summary>Every fence in this one's stack, in tab order. Just itself when it isn't stacked.</summary>
+        public List<Fence> Tabs(Fence f)
+        {
+            if (f.Group == null) { List<Fence> one = new List<Fence>(); one.Add(f); return one; }
+            return Fences.FindAll(delegate(Fence o) { return o.Group == f.Group; });
+        }
+
+        public void ShowTab(Fence f) { if (f.Group != null) foreach (Fence o in Tabs(f)) o.Front = o == f; }
+
+        /// <summary>Adds a fence, with any tabs of its own, to the end of another's stack and brings it to the front.</summary>
+        public void Stack(Fence f, Fence onto)
+        {
+            if (f == onto || f.Inbox || onto.Inbox || (f.Group != null && f.Group == onto.Group)) return;
+            List<Fence> moving = Tabs(f), there = Tabs(onto);
+            Fence shown = there.Find(delegate(Fence o) { return o.Showing; }) ?? onto;
+            if (onto.Group == null) onto.Group = Guid.NewGuid().ToString("N");
+            foreach (Fence m in moving) { Fences.Remove(m); m.Group = onto.Group; }
+            Fences.InsertRange(Fences.IndexOf(there[there.Count - 1]) + 1, moving);
+            Share(shown);
+            ShowTab(f);
+        }
+
+        /// <summary>Takes one tab out of its stack. A neighbour comes to the front if it was showing.</summary>
+        public void Unstack(Fence f)
+        {
+            if (f.Group == null) return;
+            List<Fence> l = Tabs(f);
+            int at = l.IndexOf(f);
+            l.Remove(f);
+            f.Group = null; f.Front = false;
+            if (l.Count == 1) { l[0].Group = null; l[0].Front = false; }
+            else if (!l.Exists(delegate(Fence o) { return o.Front; })) l[Math.Min(at, l.Count - 1)].Front = true;
+        }
+
+        void Share(Fence from)
+        {
+            foreach (Fence o in Tabs(from))
+            {
+                if (o == from) continue;
+                o.Bounds = from.Bounds; o.RolledUp = from.RolledUp; o.KeepVisible = from.KeepVisible;
+                o.Placements = new List<Placement>();
+                foreach (Placement p in from.Placements) { Placement c = new Placement(); c.Screens = p.Screens; c.X = p.X; c.Y = p.Y; c.W = p.W; c.H = p.H; o.Placements.Add(c); }
+            }
+        }
+
+        /// <summary>Tabs hidden behind another take on its position, size and rolled-up state.</summary>
+        public void ShareTabs() { foreach (Fence f in Fences) if (f.Group != null && f.Front) Share(f); }
+
+        /// <summary>Writing isn't layout: notes keep their current text when an older arrangement comes back.</summary>
+        public void KeepNotes(Config from)
+        {
+            foreach (Fence f in Fences)
+            {
+                if (!f.IsNote) continue;
+                Fence o = from.Fences.Find(delegate(Fence x) { return x.Id == f.Id && x.IsNote; });
+                if (o != null) f.Note = o.Note;
+            }
+        }
+
         public Fence OwnerOf(string path)
         {
             foreach (Fence f in Fences) if (!f.IsPortal && f.IndexOf(path) >= 0) return f;
@@ -170,6 +240,14 @@ namespace PicketFence
                 f.Opacity = Math.Max(0, Math.Min(100, f.Opacity));
                 f.IconSize = Math.Max(16, Math.Min(256, f.IconSize));
                 if (f.IsPortal) f.Inbox = false;
+                if (f.IsNote)
+                {
+                    f.Folder = null; f.Inbox = false; f.Rule = "";
+                    f.Items.Clear(); // anything listed here would be invisible; it goes back to the desktop
+                    f.Note = Notes.Clean(f.Note);
+                }
+                f.TextSize = Math.Max(6, Math.Min(48, f.TextSize));
+                if (f.Inbox || string.IsNullOrEmpty(f.Group)) { f.Group = null; f.Front = false; }
                 if (f.Inbox) { if (inbox == null) inbox = f; else f.Inbox = false; }
             }
             if (inbox == null)
@@ -182,6 +260,14 @@ namespace PicketFence
             inbox.Title = "Desktop"; inbox.Rule = "";
             inbox.RolledUp = inbox.Pickets = inbox.KeepVisible = false;
             inbox.View = ViewMode.Icons; inbox.Sort = SortMode.Manual;
+            foreach (Fence f in Fences)
+            {
+                if (f.Group == null) continue;
+                List<Fence> l = Tabs(f);
+                if (l.Count == 1) { f.Group = null; f.Front = false; }
+                else ShowTab(l.Find(delegate(Fence o) { return o.Front; }) ?? l[0]);
+            }
+            ShareTabs();
         }
 
         public Config Clone()
@@ -225,6 +311,7 @@ namespace PicketFence
             if (from.Count == 0) return false;
             Step s = from[from.Count - 1]; from.RemoveAt(from.Count - 1);
             Push(to, c, s.What);
+            s.State.KeepNotes(c);
             c.Fences = s.State.Fences;
             return true;
         }

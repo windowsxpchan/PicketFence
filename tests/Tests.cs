@@ -18,7 +18,7 @@ namespace PicketFence
 
         static int Main()
         {
-            RuleTests(); HistoryTests(); FinderTests(); UpdateTests(); GeometryTests(); AssignTests(); StoreTests();
+            RuleTests(); HistoryTests(); FinderTests(); UpdateTests(); GeometryTests(); AssignTests(); TabTests(); NoteTests(); StoreTests();
             Console.WriteLine(passed + " passed, " + failed + " failed (CLR " + Environment.Version + ")");
             return failed;
         }
@@ -130,6 +130,60 @@ namespace PicketFence
             Is(3, f.Items.Count, "case-only rename loses nothing");
             f.SetSpot("z", new Point(5, 6)); c.Rename("z", "y");
             Is(5, f.FindSpot("Y").X, "rename keeps an icon's spot");
+        }
+
+        static Fence Named(Config c, string id) { Fence f = new Fence(); f.Id = f.Title = id; c.Fences.Add(f); return f; }
+        static string Order(Config c, Fence f) { string s = ""; foreach (Fence o in c.Tabs(f)) s += o.Id + (o.Front ? "*" : ""); return s; }
+
+        static void TabTests()
+        {
+            Config c = new Config(); c.Normalise();
+            Fence a = Named(c, "a"), x = Named(c, "x"), b = Named(c, "b"), d = Named(c, "d");
+            a.Bounds = new Rectangle(1, 2, 300, 200); a.RolledUp = true; a.Remember("s");
+            c.Stack(b, a);
+            Is("ab*", Order(c, a), "the dropped fence becomes the front tab");
+            Is(a.Bounds, b.Bounds, "and takes the stack's place");
+            Is(true, b.RolledUp && b.FindPlacement("s").X == 1, "and its other shared state");
+            Is(false, a.Showing, "the other tab is hidden");
+            Is("x", Order(c, x), "a lone fence is its own only tab");
+            c.Stack(x, d); c.Stack(d, a);
+            Is("abd*x", Order(c, a), "stacks merge, keeping tab order");
+            c.Stack(a, b); Is("abd*x", Order(c, a), "stacking within a stack does nothing");
+            c.Stack(c.Inbox, a); Is(null, c.Inbox.Group, "the desktop can't be stacked");
+            d.Bounds = new Rectangle(50, 60, 400, 300); c.ShareTabs();
+            Is(d.Bounds, x.Bounds, "moving the front tab moves them all");
+            a.FindPlacement("s").X = 99; Is(1, b.FindPlacement("s").X, "placements are copies");
+            c.Unstack(d);
+            Is("abx*", Order(c, a), "a neighbour takes over");
+            Is(true, d.Showing && d.Group == null, "the separated tab stands alone");
+            c.Unstack(a); c.Unstack(b);
+            Is(true, x.Group == null && x.Showing, "the last tab is an ordinary fence again");
+            a.Group = b.Group = "g"; d.Group = "lonely"; a.Front = b.Front = true; c.Normalise();
+            Is("a*b", Order(c, a), "exactly one tab is at the front");
+            Is(null, d.Group, "a stack of one is no stack");
+            a.Front = b.Front = false; c.Normalise();
+            Is("a*b", Order(c, a), "a stack always shows something");
+        }
+
+        static void NoteTests()
+        {
+            Is("a\nb\nc\nd\te", Notes.Clean("a\r\nb\rc\vd\te"), "line ends are unified");
+            Is("ok" + "\U0001F600", Notes.Clean("o\0k\x1b\uffff\ud800\U0001F600"), "characters XML forbids are dropped, emoji kept");
+            Config c = new Config(); c.Normalise();
+            Fence n = Named(c, "n"); n.Note = ""; n.Items.Add("lost"); c.Normalise();
+            Is(true, n.IsNote && n.Items.Count == 0, "an empty note is still a note, and holds no icons");
+            n.Note = "  first\n\n<b>&\tend\n"; n.TextSize = 14;
+            Fence r = c.Clone().Fences[1];
+            Is(n.Note, r.Note, "text survives saving");
+            Is(14, r.TextSize, "text size survives saving");
+            Is(false, c.Clone().Inbox.IsNote, "other fences don't become notes");
+            History h = new History();
+            h.Record(c, "move fence"); n.X = 500; n.Note = "typed later";
+            h.Undo(c);
+            Is("typed later", c.Fences[1].Note, "undo never takes back writing");
+            Is(false, c.Fences[1].X == 500, "but does take back the move");
+            h.Record(c, "remove note"); c.Fences.RemoveAt(1); h.Undo(c);
+            Is("typed later", c.Fences[1].Note, "a removed note comes back with its text");
         }
 
         static void StoreTests()

@@ -12,7 +12,7 @@ namespace PicketFence
     /// <summary>One fence on the desktop: a per-pixel-alpha window that draws and handles everything itself.</summary>
     internal sealed class FenceWindow : Form
     {
-        enum Drag { None, Pending, Move, Size, Marquee, Scroll, Items }
+        enum Drag { None, Pending, Move, Size, Marquee, Scroll, Items, Tab, Note }
 
         public readonly Fence Model;
         readonly Manager mgr;
@@ -31,6 +31,12 @@ namespace PicketFence
 
         Drag drag; Point downAt; Rectangle downBounds; string edges = ""; int downScroll; Rectangle marquee;
         bool collapseSelectionOnUp;
+        Fence dragTab, overTab; FenceWindow torn; int overSince;
+        /// <summary>While being dragged onto another fence's title: that fence's name.</summary>
+        string stackOnto;
+        /// <summary>Another fence is about to be dropped here as a tab.</summary>
+        bool stackHere;
+        Font noteFont; float noteHeight; string noteKey;
 
         public FenceWindow(Manager mgr, Fence model)
         {
@@ -83,7 +89,7 @@ namespace PicketFence
         }
         public Size CellSize { get { return Cell; } }
         int Columns { get { return Model.View == ViewMode.List ? 1 : Math.Max(1, (Body.Width - S(6)) / Cell.Width); } }
-        int ContentHeight { get { return (items.Count + Columns - 1) / Columns * Cell.Height; } }
+        int ContentHeight { get { return Model.IsNote ? NoteHeight() : (items.Count + Columns - 1) / Columns * Cell.Height; } }
         int MaxScroll { get { return Loose ? 0 : Math.Max(0, ContentHeight - Body.Height); } }
 
         Rectangle CellRect(int i)
@@ -102,7 +108,7 @@ namespace PicketFence
 
         int HitItem(Point p)
         {
-            if (Collapsed || !Body.Contains(p)) return -1;
+            if (Model.IsNote || Collapsed || !Body.Contains(p)) return -1;
             for (int i = 0; i < items.Count; i++)
             {
                 Rectangle r = CellRect(i);
@@ -133,6 +139,137 @@ namespace PicketFence
             if (Collapsed) return e;
             if (p.Y < PicketH + S(4)) e += "T"; else if (p.Y >= h - m) e += "B";
             return e;
+        }
+
+        // ---- tabs --------------------------------------------------------------------------
+
+        /// <summary>One rectangle per tab, or none when this fence stands alone. Leaves room for the title buttons.</summary>
+        Rectangle[] TabRects(List<Fence> tabs)
+        {
+            if (Loose || tabs.Count < 2) return new Rectangle[0];
+            Rectangle[] r = new Rectangle[tabs.Count];
+            int left = S(8), w = Math.Min(S(150), Math.Max(1, (Model.W - left - S(58)) / tabs.Count));
+            for (int i = 0; i < r.Length; i++) r[i] = new Rectangle(left + i * w, PicketH + S(3), w, TitleH - S(4));
+            return r;
+        }
+
+        Fence TabAt(Point p)
+        {
+            List<Fence> tabs = mgr.Config.Tabs(Model);
+            Rectangle[] r = TabRects(tabs);
+            for (int i = 0; i < r.Length; i++) if (r[i].Contains(p)) return tabs[i];
+            return null;
+        }
+
+        void NextTab(int by)
+        {
+            List<Fence> l = mgr.Config.Tabs(Model);
+            if (l.Count > 1) mgr.ShowTab(l[(l.IndexOf(Model) + by + l.Count) % l.Count], true);
+        }
+
+        /// <summary>True when a screen point is on the title bar, where another fence can be dropped to stack it.</summary>
+        public bool TitleContains(Point screen) { return !Loose && Visible && new Rectangle(Model.X, Model.Y, Model.W, HeadH).Contains(screen); }
+
+        public void HintStack(string onto, bool here)
+        {
+            if (stackOnto == onto && stackHere == here) return;
+            stackOnto = onto; stackHere = here; RequestRender();
+        }
+
+        /// <summary>Appears at once, already drawn, taking over from the tab that was showing.</summary>
+        public void ShowNow(FenceWindow from)
+        {
+            if (from != null) peekOpen = from.peekOpen;
+            glassArea = Rectangle.Empty;
+            height = TargetHeight(); alpha = alphaTarget = 1;
+            IntPtr force = Handle;
+            scroll = Math.Min(scroll, MaxScroll);
+            Render(); Show(); Attach();
+            hover.Start();
+        }
+
+        public void HideNow()
+        {
+            hover.Stop(); anim.Stop();
+            hot = dropAt = -1; hotTitle = peekOpen = stackHere = false; stackOnto = null; overTab = null; drag = Drag.None;
+            if (Visible) Hide();
+        }
+
+        public void FollowTear(Point cursor)
+        {
+            Model.Bounds = new Rectangle(cursor.X - S(60), cursor.Y - PicketH - TitleH / 2, Model.W, Model.H);
+            Render();
+        }
+
+        // ---- notes -------------------------------------------------------------------------
+
+        Font NoteFont
+        {
+            get
+            {
+                float px = Model.TextSize * dpi * 96 / 72;
+                if (noteFont == null || noteFont.Size != px) { if (noteFont != null) noteFont.Dispose(); noteFont = new Font("Segoe UI", px, GraphicsUnit.Pixel); }
+                return noteFont;
+            }
+        }
+
+        Rectangle NoteBody { get { Rectangle b = Body; b.Inflate(-S(4), -S(2)); return b; } }
+
+        int NoteHeight()
+        {
+            int w = Math.Max(1, NoteBody.Width);
+            string key = w + "/" + Model.TextSize + "/" + Model.Note;
+            if (key != noteKey)
+            {
+                noteKey = key;
+                using (Bitmap b = new Bitmap(1, 1))
+                using (Graphics g = Graphics.FromImage(b))
+                {
+                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    noteHeight = g.MeasureString(Model.Note.EndsWith("\n") ? Model.Note + " " : Model.Note, NoteFont, w).Height;
+                }
+            }
+            return (int)noteHeight;
+        }
+
+        void PaintNote(Graphics g, Color ink, bool light)
+        {
+            Rectangle b = NoteBody;
+            Region old = g.Clip;
+            g.SetClip(b);
+            bool blank = Model.Note.Trim().Length == 0;
+            string t = blank ? "Click to write" : Model.Note;
+            RectangleF r = new RectangleF(b.X, b.Y - (blank ? 0 : scroll), b.Width, Math.Max(b.Height, blank ? 0 : NoteHeight()));
+            if (!light) using (Brush shade = new SolidBrush(Color.FromArgb(blank ? 90 : 175, 0, 0, 0))) { RectangleF s = r; s.Offset(Math.Max(1, dpi), Math.Max(1, dpi)); g.DrawString(t, NoteFont, shade, s); }
+            using (Brush text = new SolidBrush(Color.FromArgb(blank ? 150 : 255, ink))) g.DrawString(t, NoteFont, text, r);
+            g.Clip = old;
+            PaintThumb(g, ink);
+        }
+
+        /// <summary>Opens the text box over the note. The caret goes where the user clicked, or to the end.</summary>
+        public void EditNote(Point? click, string insert)
+        {
+            if (Model.RolledUp) { Model.RolledUp = false; mgr.SaveSoon(); }
+            height = TargetHeight(); Render();
+            Color c = Parse(Model.Color);
+            bool light = Model.Opacity > 45 && c.R * 0.299 + c.G * 0.587 + c.B * 0.114 > 150;
+            Color ink = light ? Color.FromArgb(24, 28, 34) : Color.White;
+            if (!light) c = Color.FromArgb(18 + c.R * 3 / 10, 20 + c.G * 3 / 10, 24 + c.B * 3 / 10); // solid, but as calm as the see-through note
+            NoteEditor e = new NoteEditor(RectangleToScreen(NoteBody), Model.Note, (Font)NoteFont.Clone(), Color.FromArgb(255, c), ink, scroll, click, delegate(string t)
+            {
+                Model.Note = t;
+                scroll = Math.Min(scroll, MaxScroll);
+                mgr.SaveSoon(); RequestRender();
+            });
+            e.FormClosed += delegate { e.Dispose(); };
+            e.Show();
+            if (insert != null) e.Append(insert);
+        }
+
+        void CopyNote()
+        {
+            if (Model.Note.Length == 0) return;
+            try { Clipboard.SetText(Model.Note.Replace("\n", "\r\n")); } catch (ExternalException ex) { Log.Write("Clipboard busy", ex); }
         }
 
         // ---- content -----------------------------------------------------------------------
@@ -287,6 +424,7 @@ namespace PicketFence
                 anim.Dispose(); hover.Dispose(); tip.Dispose(); titleFont.Dispose(); itemFont.Dispose();
                 if (surface != null) surface.Dispose();
                 if (glass != null) glass.Dispose();
+                if (noteFont != null) noteFont.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -390,30 +528,43 @@ namespace PicketFence
                 g.SetClip(shape);
                 using (Brush b = new SolidBrush(Color.FromArgb(light ? 26 : 12 + Model.Opacity * 26 / 100, light ? Color.White : Color.Black))) g.FillRectangle(b, 0, 0, w, HeadH);
                 g.Clip = old;
-                using (Pen p = new Pen(Color.FromArgb(dropAt >= 0 ? 190 : 58, dropAt >= 0 ? Theme.Accent : Color.White), dropAt >= 0 ? 2 : 1)) g.DrawPath(p, shape);
+                bool lit = dropAt >= 0 || stackHere;
+                using (Pen p = new Pen(Color.FromArgb(lit ? 190 : 58, lit ? Theme.Accent : Color.White), lit ? 2 : 1)) g.DrawPath(p, shape);
             }
 
             PaintTitle(g, w, ink);
-            if (h > HeadH + S(6)) PaintItems(g, ink, light);
+            if (h <= HeadH + S(6)) return;
+            if (Model.IsNote) PaintNote(g, ink, light); else PaintItems(g, ink, light);
         }
 
         void PaintTitle(Graphics g, int w, Color ink)
         {
-            int pad = hotTitle ? S(58) : S(12);
-            RectangleF r = new RectangleF(pad, PicketH, Math.Max(1, w - pad * 2), TitleH);
+            Point c = PointToClient(Cursor.Position);
+            List<Fence> tabs = mgr.Config.Tabs(Model);
+            Rectangle[] rects = stackOnto != null ? new Rectangle[0] : TabRects(tabs);
             using (StringFormat f = new StringFormat(StringFormatFlags.NoWrap))
-            using (Brush b = new SolidBrush(ink))
             {
                 f.Alignment = StringAlignment.Center; f.LineAlignment = StringAlignment.Center; f.Trimming = StringTrimming.EllipsisCharacter;
-                string t = Model.Title;
-                if (Collapsed && items.Count > 0) t += "  ·  " + items.Count;
-                if (ink == Color.White)
-                    using (Brush shade = new SolidBrush(Color.FromArgb(175, 0, 0, 0)))
-                    { RectangleF s = r; s.Offset(Math.Max(1, dpi), Math.Max(1, dpi)); g.DrawString(t, titleFont, shade, s, f); }
-                g.DrawString(t, titleFont, b, r, f);
+                if (rects.Length == 0)
+                {
+                    int pad = hotTitle ? S(58) : S(12);
+                    string t = stackOnto != null ? "Stack with " + stackOnto : Model.Title;
+                    if (stackOnto == null && Collapsed && items.Count > 0) t += "  ·  " + items.Count;
+                    PaintLabel(g, t, new RectangleF(pad, PicketH, Math.Max(1, w - pad * 2), TitleH), ink, 255, f);
+                }
+                for (int i = 0; i < rects.Length; i++)
+                {
+                    bool on = tabs[i] == Model, over = tabs[i] == overTab || (hotTitle && rects[i].Contains(c));
+                    Rectangle r = rects[i];
+                    if (on || over)
+                        using (GraphicsPath gp = Round(new Rectangle(r.X + 1, r.Y, r.Width - 2, r.Height - 1), S(5)))
+                        using (Brush b = new SolidBrush(Color.FromArgb(on ? 52 : 26, ink))) g.FillPath(b, gp);
+                    if (on)
+                        using (Pen p = new Pen(ink == Color.White ? Theme.Accent : Color.FromArgb(67, 83, 224), Math.Max(2, S(2)))) g.DrawLine(p, r.X + S(8), r.Bottom - S(1), r.Right - S(8), r.Bottom - S(1));
+                    PaintLabel(g, tabs[i].Title, new RectangleF(r.X + S(4), r.Y, Math.Max(1, r.Width - S(8)), r.Height - S(1)), ink, on ? 255 : 190, f);
+                }
             }
             if (!hotTitle) return;
-            Point c = PointToClient(Cursor.Position);
             using (Pen p = new Pen(Color.FromArgb(220, ink), Math.Max(1.4f, 1.4f * dpi)))
             using (Brush hb = new SolidBrush(Color.FromArgb(45, ink)))
             {
@@ -425,6 +576,14 @@ namespace PicketFence
                 int up = Model.RolledUp ? 1 : -1, cx = q.X + q.Width / 2, cy = q.Y + q.Height / 2;
                 g.DrawLines(p, new Point[] { new Point(cx - S(5), cy - up * S(2)), new Point(cx, cy + up * S(3)), new Point(cx + S(5), cy - up * S(2)) });
             }
+        }
+
+        void PaintLabel(Graphics g, string t, RectangleF r, Color ink, int strength, StringFormat f)
+        {
+            if (ink == Color.White)
+                using (Brush shade = new SolidBrush(Color.FromArgb(175 * strength / 255, 0, 0, 0)))
+                { RectangleF s = r; s.Offset(Math.Max(1, dpi), Math.Max(1, dpi)); g.DrawString(t, titleFont, shade, s, f); }
+            using (Brush b = new SolidBrush(Color.FromArgb(strength, ink))) g.DrawString(t, titleFont, b, r, f);
         }
 
         void PaintItems(Graphics g, Color ink, bool light)
@@ -492,7 +651,11 @@ namespace PicketFence
                 using (Brush b = new SolidBrush(Color.FromArgb(50, Theme.Accent)))
                 using (Pen p = new Pen(Color.FromArgb(200, Theme.Accent))) { g.FillRectangle(b, marquee); g.DrawRectangle(p, marquee); }
             g.Clip = old;
+            PaintThumb(g, ink);
+        }
 
+        void PaintThumb(Graphics g, Color ink)
+        {
             Rectangle th = Thumb();
             if (th.Height > 0)
                 using (Brush b = new SolidBrush(Color.FromArgb(drag == Drag.Scroll ? 170 : 90, ink)))
@@ -532,7 +695,14 @@ namespace PicketFence
                 edges = EdgesAt(e.Location);
                 if (th.Height > 0 && th.Contains(e.Location) && edges == "") { drag = Drag.Scroll; return; }
                 if (edges != "" && hit < 0) { drag = Drag.Size; return; }
-                if (e.Y < HeadH) { drag = mgr.Config.Locked ? Drag.None : Drag.Move; return; }
+                if (e.Y < HeadH)
+                {
+                    // The showing tab moves the whole stack; any other tab can be clicked, or pulled out.
+                    dragTab = TabAt(e.Location);
+                    drag = dragTab != null && dragTab != Model ? Drag.Tab : mgr.Config.Locked ? Drag.None : Drag.Move;
+                    return;
+                }
+                if (Model.IsNote) { drag = Drag.Note; return; }
                 if (hit < 0) { if (!ctrl) selected.Clear(); drag = Drag.Marquee; marquee = Rectangle.Empty; RequestRender(); return; }
                 drag = Drag.Pending;
             }
@@ -566,7 +736,15 @@ namespace PicketFence
             int dx = c.X - downAt.X, dy = c.Y - downAt.Y;
             switch (drag)
             {
-                case Drag.Move: MoveBy(dx, dy); return;
+                case Drag.Move:
+                    // A plain click on the title must not snap the fence somewhere.
+                    if (Model.Bounds == downBounds && Math.Abs(dx) < S(4) && Math.Abs(dy) < S(4)) return;
+                    MoveBy(dx, dy); mgr.HintStack(this); return;
+                case Drag.Tab:
+                    if (torn == null && !mgr.Config.Locked && Math.Max(Math.Abs(dx), Math.Abs(dy)) > S(26)) torn = mgr.TearOff(dragTab, c);
+                    if (torn != null) { torn.FollowTear(c); mgr.HintStack(torn); }
+                    return;
+                case Drag.Note: return;
                 case Drag.Size: SizeBy(dx, dy); return;
                 case Drag.Scroll:
                     Rectangle th = Thumb();
@@ -595,7 +773,8 @@ namespace PicketFence
             bool ht = e.Y < HeadH;
             string ed = h >= 0 ? "" : EdgesAt(e.Location);
             Cursor = ed == "L" || ed == "R" ? Cursors.SizeWE : ed == "T" || ed == "B" ? Cursors.SizeNS
-                : ed == "LT" || ed == "RB" ? Cursors.SizeNWSE : ed == "RT" || ed == "LB" ? Cursors.SizeNESW : Cursors.Default;
+                : ed == "LT" || ed == "RB" ? Cursors.SizeNWSE : ed == "RT" || ed == "LB" ? Cursors.SizeNESW
+                : Model.IsNote && !Collapsed && Body.Contains(e.Location) ? Cursors.IBeam : Cursors.Default;
             if (h != hot)
             {
                 hot = h;
@@ -656,9 +835,21 @@ namespace PicketFence
         {
             base.OnMouseUp(e);
             Drag was = drag; drag = Drag.None;
-            if (was == Drag.Move || was == Drag.Size)
+            if (was == Drag.Tab)
             {
-                if (Model.Bounds != downBounds) mgr.BoundsChanged(this, downBounds, was == Drag.Move ? "move fence" : "resize fence");
+                FenceWindow t = torn; torn = null;
+                if (t != null) mgr.Dropped(t, null); else mgr.ShowTab(dragTab, true);
+                return;
+            }
+            if (was == Drag.Note)
+            {
+                if (Body.Contains(e.Location)) EditNote(Cursor.Position, null);
+                return;
+            }
+            if (was == Drag.Move) { if (Model.Bounds != downBounds) mgr.Dropped(this, downBounds); return; }
+            if (was == Drag.Size)
+            {
+                if (Model.Bounds != downBounds) mgr.BoundsChanged(this, downBounds, "resize fence");
                 return;
             }
             if (e.Button == MouseButtons.Left)
@@ -674,6 +865,8 @@ namespace PicketFence
             }
             else if (e.Button == MouseButtons.Right)
             {
+                Fence tab = TabAt(e.Location);
+                if (tab != null && tab != Model) { mgr.ShowFenceMenu(mgr.ShowTab(tab, true), Cursor.Position); return; }
                 int hit = HitItem(e.Location);
                 if (hit >= 0) ItemMenu(hit, Cursor.Position);
                 else if (Loose) DesktopHost.BackgroundMenu(Cursor.Position);
@@ -693,7 +886,13 @@ namespace PicketFence
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            if ((ModifierKeys & Keys.Control) != 0)
+            if (e.Y < HeadH && Model.Group != null) { NextTab(e.Delta > 0 ? -1 : 1); return; }
+            if ((ModifierKeys & Keys.Control) != 0 && Model.IsNote)
+            {
+                Model.TextSize = Math.Max(8, Math.Min(32, Model.TextSize + Math.Sign(e.Delta)));
+                ModelChanged(); mgr.SaveSoon();
+            }
+            else if ((ModifierKeys & Keys.Control) != 0)
             {
                 int[] sizes = { 32, 48, 64, 96 };
                 int i = Array.IndexOf(sizes, Model.IconSize); if (i < 0) i = 1;
@@ -729,6 +928,24 @@ namespace PicketFence
         protected override bool ProcessCmdKey(ref Message msg, Keys k)
         {
             if (Loose && (k == Keys.Left || k == Keys.Right || k == Keys.Up || k == Keys.Down)) return StepLoose(k);
+            switch (k)
+            {
+                case Keys.Control | Keys.Tab:
+                case Keys.Control | Keys.PageDown: NextTab(1); return true;
+                case Keys.Control | Keys.Shift | Keys.Tab:
+                case Keys.Control | Keys.PageUp: NextTab(-1); return true;
+            }
+            if (Model.IsNote)
+                switch (k)
+                {
+                    case Keys.Enter: EditNote(null, null); return true;
+                    case Keys.Up: ScrollTo(scroll - NoteFont.Height); return true;
+                    case Keys.Down: ScrollTo(scroll + NoteFont.Height); return true;
+                    case Keys.Home: ScrollTo(0); return true;
+                    case Keys.End: ScrollTo(MaxScroll); return true;
+                    case Keys.Control | Keys.C: CopyNote(); return true;
+                    case Keys.Control | Keys.V: EditNote(null, NoteEditor.ClipText()); return true;
+                }
             int cols = Columns;
             switch (k)
             {
@@ -762,7 +979,8 @@ namespace PicketFence
         {
             base.OnKeyPress(e);
             if (char.IsControl(e.KeyChar) || e.KeyChar == ' ') return;
-            mgr.ShowSearch(e.KeyChar.ToString());
+            if (Model.IsNote) EditNote(null, e.KeyChar.ToString());
+            else mgr.ShowSearch(e.KeyChar.ToString());
         }
 
         bool StepLoose(Keys k)
@@ -800,6 +1018,7 @@ namespace PicketFence
         /// <summary>Points out an item found by search.</summary>
         public void Reveal(string path)
         {
+            mgr.ShowTab(Model, false);
             mgr.FenceClicked(this);
             for (int i = 0; i < items.Count; i++) if (items[i].Path == path) { SelectOnly(i); return; }
         }
@@ -818,6 +1037,7 @@ namespace PicketFence
 
         public void Paste()
         {
+            if (Model.IsNote) return;
             try
             {
                 IDataObject d = Clipboard.GetDataObject();
@@ -835,7 +1055,10 @@ namespace PicketFence
 
         public void RenameTitle()
         {
-            Rectangle r = RectangleToScreen(new Rectangle(S(10), PicketH + S(3), Model.W - S(20), S(24)));
+            Rectangle at = new Rectangle(S(10), PicketH + S(3), Model.W - S(20), S(24));
+            List<Fence> tabs = mgr.Config.Tabs(Model);
+            if (tabs.Count > 1) { at.X = TabRects(tabs)[tabs.IndexOf(Model)].X; at.Width = S(150); }
+            Rectangle r = RectangleToScreen(at);
             new InlineEdit(r, Model.Title, Model.Title.Length, titleFont, delegate(string t)
             {
                 if (t.Trim().Length == 0 || t.Trim() == Model.Title) return;
@@ -917,6 +1140,19 @@ namespace PicketFence
             base.OnDragOver(e);
             if (Collapsed) { peekOpen = true; anim.Start(); }
             hover.Start();
+            // Hold over a tab to open it, or drop straight onto it.
+            Fence tab = TabAt(PointToClient(new Point(e.X, e.Y)));
+            if (tab == Model) tab = null;
+            if (tab != overTab) { overTab = tab; overSince = Environment.TickCount; RequestRender(); }
+            if (tab != null)
+            {
+                FenceWindow t = mgr.WindowOf(tab);
+                t.OnDragOver(e); t.OnDragLeave(e);
+                dropAt = hot = -1;
+                if (unchecked(Environment.TickCount - overSince) > 450) mgr.ShowTab(tab, false);
+                return;
+            }
+            if (Model.IsNote) { e.Effect = DragDropEffects.None; return; }
             string[] files = Files(e);
             ShellItem onto = DropTarget(e);
             Point p = PointToClient(new Point(e.X, e.Y));
@@ -930,11 +1166,15 @@ namespace PicketFence
             RequestRender();
         }
 
-        protected override void OnDragLeave(EventArgs e) { base.OnDragLeave(e); dropAt = hot = -1; RequestRender(); }
+        protected override void OnDragLeave(EventArgs e) { base.OnDragLeave(e); overTab = null; dropAt = hot = -1; RequestRender(); }
 
         protected override void OnDragDrop(DragEventArgs e)
         {
             base.OnDragDrop(e);
+            Fence tab = TabAt(PointToClient(new Point(e.X, e.Y)));
+            overTab = null;
+            if (tab != null && tab != Model) { dropAt = hot = -1; RequestRender(); mgr.WindowOf(tab).OnDragDrop(e); return; }
+            if (Model.IsNote) return;
             ShellItem onto = DropTarget(e);
             int index = InsertIndex(PointToClient(new Point(e.X, e.Y)));
             dropAt = hot = -1;
